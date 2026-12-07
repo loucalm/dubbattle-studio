@@ -33,6 +33,14 @@
   let entree = $state<number | null>(depuisServeur(p.decoupe?.entree_ms));
   // svelte-ignore state_referenced_locally
   let sortie = $state<number | null>(depuisServeur(p.decoupe?.sortie_ms));
+  // Annuler / rétablir : on reprend la découpe du projet
+  let restaure = 0;
+  $effect(() => {
+    if (ouvert.restaure === restaure) return;
+    restaure = ouvert.restaure;
+    entree = depuisServeur(p.decoupe?.entree_ms);
+    sortie = depuisServeur(p.decoupe?.sortie_ms);
+  });
   let position = $state(0);
   let enLecture = $state(false);
   let lectureSelection = $state(false);

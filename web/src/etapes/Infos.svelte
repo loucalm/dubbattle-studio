@@ -29,6 +29,17 @@
   // svelte-ignore state_referenced_locally
   let autreCategorie = $state(!!p.infos.categorie && !CATEGORIES.includes(p.infos.categorie));
 
+  // Annuler / rétablir : on reprend les infos du projet
+  let restaure = 0;
+  $effect(() => {
+    if (ouvert.restaure === restaure) return;
+    restaure = ouvert.restaure;
+    infos = $state.snapshot(p.infos);
+    tags = p.infos.tags.join(", ");
+    vignette = p.infos.vignette_ms;
+    autreCategorie = !!p.infos.categorie && !CATEGORIES.includes(p.infos.categorie);
+  });
+
   onMount(async () => {
     const v = await api.vocabulaire().catch(() => null);
     if (v) {

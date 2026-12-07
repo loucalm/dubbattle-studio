@@ -24,6 +24,13 @@
   // svelte-ignore state_referenced_locally
   let reglages = $state<ReglagesEncodage>({ ...p.encodage });
   let recaler = $state(true);
+  // Annuler / rétablir : on reprend les réglages du projet
+  let restaure = 0;
+  $effect(() => {
+    if (ouvert.restaure === restaure) return;
+    restaure = ouvert.restaure;
+    reglages = { ...p.encodage };
+  });
 
   const descriptions = $derived<Record<Media, string>>({
     video: "H.264 High, sans audio, CRF, image clé chaque seconde et au début de chaque réplique, faststart",

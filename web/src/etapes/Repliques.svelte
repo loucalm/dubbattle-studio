@@ -79,7 +79,15 @@
     if (!ok) sale = true;
   }
 
+  // Avant d'annuler ou de rétablir, ce qui attend encore d'être enregistré l'est tout de suite
+  // svelte-ignore state_referenced_locally
+  const lacher = ouvert.retenir(async () => {
+    if (minuterie) clearTimeout(minuterie);
+    await enregistrer();
+  });
+
   onDestroy(() => {
+    lacher();
     if (minuterie) clearTimeout(minuterie);
     if (sale) void enregistrer();
     lecteur.detruire();

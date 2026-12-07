@@ -1,6 +1,7 @@
 <script lang="ts">
   // Un projet ouvert : les 8 étapes du workflow (fiche 7.4) dans une colonne à gauche.
   import { onDestroy } from "svelte";
+  import { dansUnChamp } from "../lib/outils.ts";
   import { ProjetOuvert } from "../lib/projet.svelte.ts";
   import { ETAPES, studio, type Etape } from "../lib/studio.svelte.ts";
   import { problemesRepliques } from "../../../commun/repliques.ts";
@@ -20,6 +21,19 @@
   // svelte-ignore state_referenced_locally
   const ouvert = new ProjetOuvert(id);
   onDestroy(() => ouvert.fermer());
+
+  /** Ctrl + Z annule, Ctrl + Y ou Ctrl + Maj + Z rétablit. Dans un champ de texte, le navigateur garde les siens. */
+  function clavier(e: KeyboardEvent) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || dansUnChamp(e)) return;
+    const touche = e.key.toLowerCase();
+    if (touche === "z" && !e.shiftKey) {
+      e.preventDefault();
+      void ouvert.annuler();
+    } else if (touche === "y" || (touche === "z" && e.shiftKey)) {
+      e.preventDefault();
+      void ouvert.retablir();
+    }
+  }
 
   type Statut = "fait" | "attention" | "a_faire" | "en_cours";
 
@@ -61,6 +75,8 @@
   const projet = $derived(ouvert.projet);
 </script>
 
+<svelte:window onkeydown={clavier} />
+
 <div class="projet">
   <nav class="colonne">
     <button class="discret retour" onclick={() => studio.aller({ ecran: "bibliotheque" })}>← Bibliothèque</button>
@@ -74,6 +90,14 @@
         </div>
       </div>
     {/if}
+    <div class="historique">
+      <button class="discret petit" disabled={!ouvert.peutAnnuler} title="Annuler la dernière modification (Ctrl + Z)" onclick={() => ouvert.annuler()}>
+        ↶ Annuler
+      </button>
+      <button class="discret petit" disabled={!ouvert.peutRetablir} title="Rétablir (Ctrl + Y ou Ctrl + Maj + Z)" onclick={() => ouvert.retablir()}>
+        ↷ Rétablir
+      </button>
+    </div>
     <ol class="etapes">
       {#each ETAPES as e (e.id)}
         <li>
@@ -143,6 +167,15 @@
     gap: 3px;
     padding: 0 8px;
     word-break: break-word;
+  }
+  .historique {
+    display: flex;
+    gap: 4px;
+    padding: 0 4px;
+  }
+  .historique button {
+    flex: 1;
+    padding: 4px 6px;
   }
   .etapes {
     list-style: none;
