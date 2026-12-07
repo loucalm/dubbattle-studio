@@ -49,19 +49,19 @@ describe("fichiers publiés", async () => {
     expect(repliques.repliques[1].mots).toBeUndefined();
   });
 
-  it("repliques.json publie les effets rangés dans la réplique", () => {
+  it("repliques.json publie les effets rangés dans la réplique, avec leur intensité", () => {
     const avecEffets = exempleProjet();
     const r = avecEffets.repliques[0];
     r.effets = [
       { type: "telephone", debut_ms: r.debut_ms - 500, fin_ms: r.debut_ms + 400 },
-      { type: "echo", debut_ms: r.fin_ms - 300, fin_ms: r.fin_ms },
+      { type: "echo", debut_ms: r.fin_ms - 300, fin_ms: r.fin_ms, intensite: 40 },
     ];
     const repliques = construireRepliques(avecEffets);
     expect(valider("repliques", repliques)).toEqual([]);
     const publiee = repliques.repliques.find((x) => x.id === r.id)!;
     expect(publiee.effets).toEqual([
       { type: "telephone", debut_ms: r.debut_ms, fin_ms: r.debut_ms + 400 },
-      { type: "echo", debut_ms: r.fin_ms - 300, fin_ms: r.fin_ms },
+      { type: "echo", debut_ms: r.fin_ms - 300, fin_ms: r.fin_ms, intensite: 40 },
     ]);
     expect(repliques.repliques.find((x) => x.id !== r.id)!.effets).toBeUndefined();
   });
