@@ -310,6 +310,8 @@ export async function appliquerModification(id: string, m: ModificationProjet): 
       if (m.bed?.origine === "original") throw new ErreurHttp(400, "Le bed ne peut pas être l'audio original : il contient les voix.");
       p.bed = m.bed;
     }
+    // voice originale : le son original contient tout, le bed est forcément vide (fiche 7.5)
+    if (p.voice?.origine === "original" && p.bed?.origine !== "silence") p.bed = { origine: "silence" };
     if ((p.voice?.origine === "original" || p.bed?.origine === "silence") && !mixAJour(p)) mixAPreparer = true;
 
     if (m.personnages) {

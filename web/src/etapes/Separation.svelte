@@ -122,9 +122,10 @@
     return "piste publiée";
   }
 
-  // ---- bed vide (silence) dans le jeu, et voice prise sur le son original : deux choix indépendants ----
-  // On peut séparer quand même (une voice sans bruits ambiants aide la détection de parole et Whisper)
-  // et ne rien jouer sous le doublage.
+  // ---- bed vide (silence) dans le jeu, et voice prise sur le son original ----
+  // Le bed vide se choisit seul : on peut séparer quand même (une voice sans bruits ambiants aide la détection de
+  // parole et Whisper) et ne rien jouer sous le doublage. La voice originale, elle, impose un bed vide : le son
+  // original contient tout, un bed séparé ferait entendre des restes de voix sous le doublage (fiche 7.5).
   const bedVide = $derived(p.bed?.origine === "silence");
   const voiceOriginale = $derived(p.voice?.origine === "original");
   const tacheMix = $derived(studio.derniereTache(p.id, "mix"));
@@ -136,6 +137,7 @@
     void ouvert.modifier({ bed: bedVide ? derniereSeparation() : { origine: "silence" } });
   }
   function basculerVoiceOriginale() {
+    // le serveur passe aussi le bed en silence ; en revenant à la séparation, le bed reste vide (case à décocher)
     void ouvert.modifier({ voice: voiceOriginale ? derniereSeparation() : { origine: "original" } });
   }
 
@@ -255,7 +257,13 @@
           <p class="discret petit">Le volume est mesuré sur l'audio original de la plage à la première séparation.</p>
         {/if}
         <label class="case">
-          <input type="checkbox" checked={bedVide} onchange={basculerBedVide} />
+          <input
+            type="checkbox"
+            checked={bedVide}
+            onchange={basculerBedVide}
+            disabled={voiceOriginale}
+            title={voiceOriginale ? "Imposé par la voice originale : le son original contient déjà tout" : ""}
+          />
           <span>
             <strong>Bed vide dans le jeu</strong>
             <span class="discret petit">
@@ -270,7 +278,7 @@
             <strong>Voice : son original, sans séparation</strong>
             <span class="discret petit">
               Le son de la vidéo tel quel comme guide, bruits ambiants compris. Sans séparation à lancer ; à éviter si les bruits
-              gênent la détection de parole.
+              gênent la détection de parole. Le bed est alors vide : rien ne joue sous le doublage.
             </span>
           </span>
         </label>
