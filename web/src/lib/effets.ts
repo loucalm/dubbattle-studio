@@ -1,5 +1,5 @@
-// Écouter une réplique avec ses effets (fiche 6.2 et 7.4) : la voice de la réplique passe par le même rendu que
-// la prise du joueur dans le jeu. COPIE du rendu du jeu (game/shared/effets.ts : REGLAGES_EFFETS, doseEffet ;
+// Tester un effet dans le Studio (fiche 6.2 et 7.4) : une voix de test passe par le même rendu que la prise du
+// joueur dans le jeu. COPIE du rendu du jeu (game/shared/effets.ts : REGLAGES_EFFETS, doseEffet ;
 // game/web/src/lib/effets.ts : rendreEffets, porte, automatiser, reponsePiece) : changer un réglage ici ou là-bas,
 // c'est le changer des deux côtés, sinon le Studio ne fait plus entendre ce que le jeu joue.
 import { INTENSITE_DEFAUT, TRAINE_MS } from "../../../commun/effets.ts";
@@ -21,37 +21,31 @@ interface PlageEffet {
   dose: number;
 }
 
-function doseEffet(e: EffetReplique): number {
+function doseEffet(e: Pick<EffetReplique, "type" | "intensite">): number {
   const i = Math.min(100, Math.max(0, e.intensite ?? INTENSITE_DEFAUT[e.type]));
   return e.type === "telephone" ? i / 100 : i / INTENSITE_DEFAUT[e.type];
 }
 
-export interface EcouteEffets {
-  /** toute la voice, alignée sur le temps de l'extrait, avec la réplique remplacée par son rendu (traîne comprise) */
-  tampon: AudioBuffer;
-  /** où arrêter l'écoute : fin de la réplique plus la traîne la plus longue */
-  fin_ms: number;
+/** Adresse de la voix de test (web/public) : une voix sèche, sans effet, qui dit quelques mots. */
+export const ADRESSE_VOIX_TEST = "/voix-test.mp3";
+
+/**
+ * La voix de test entière passée par un effet, à son intensité, traîne comprise : on entend l'effet tel que le
+ * jeu l'appliquera à la prise d'un joueur, sans les effets déjà présents dans la voice d'origine.
+ */
+export async function effetSurVoixTest(voix: AudioBuffer, effet: Pick<EffetReplique, "type" | "intensite">): Promise<AudioBuffer> {
+  const duree = (voix.length / voix.sampleRate) * 1000;
+  return rendre(voix, duree, [{ type: effet.type, debut_ms: 0, fin_ms: duree, dose: doseEffet(effet) }]);
 }
 
-type Bornes = { debut_ms: number; fin_ms: number };
-
-/** La voice avec les effets de la réplique, ou null si aucun effet ne s'entend. */
-export async function voiceAvecEffets(voice: AudioBuffer, r: Bornes, effets: readonly EffetReplique[] | undefined): Promise<EcouteEffets | null> {
+/** La voix (de 0 à `segment` ms) passée par les plages d'effets, suivie de la traîne la plus longue. */
+async function rendre(voice: AudioBuffer, segment: number, plages: PlageEffet[]): Promise<AudioBuffer> {
   const sr = voice.sampleRate;
-  const dureeVoice = (voice.length / sr) * 1000;
-  const debut = Math.max(0, r.debut_ms);
-  const fin = Math.min(dureeVoice, r.fin_ms);
-  const segment = fin - debut;
-  if (segment <= 0) return null;
-  const plages: PlageEffet[] = (effets ?? [])
-    .map((e) => ({ type: e.type, debut_ms: Math.max(0, e.debut_ms - debut), fin_ms: Math.min(segment, e.fin_ms - debut), dose: e.type in REGLAGES_EFFETS ? doseEffet(e) : 0 }))
-    .filter((p) => p.type in REGLAGES_EFFETS && p.fin_ms > p.debut_ms && p.dose > 0);
-  if (!plages.length) return null;
   const traine = Math.max(0, ...plages.map((p) => TRAINE_MS[p.type]));
   const duree_ms = segment + traine;
   const ctx = new OfflineAudioContext({ numberOfChannels: 2, sampleRate: sr, length: Math.ceil((duree_ms / 1000) * sr) });
 
-  // La voix de la réplique, avec un fondu à chaque bout (comme une prise au montage)
+  // La voix, avec un fondu à chaque bout (comme une prise au montage)
   const f = Math.min(FONDU_MS / 1000, segment / 2000);
   const brute = ctx.createGain();
   brute.gain.setValueAtTime(0, 0);
@@ -61,7 +55,7 @@ export async function voiceAvecEffets(voice: AudioBuffer, r: Bornes, effets: rea
   const source = ctx.createBufferSource();
   source.buffer = voice;
   source.connect(brute);
-  source.start(0, debut / 1000, segment / 1000);
+  source.start(0, 0, segment / 1000);
 
   const voix = ctx.createGain();
   voix.connect(ctx.destination);
@@ -108,24 +102,7 @@ export async function voiceAvecEffets(voice: AudioBuffer, r: Bornes, effets: rea
     voix.connect(porte(ctx, reverbe)).connect(piece).connect(niveau).connect(ctx.destination);
   }
 
-  const rendu = await ctx.startRendering();
-
-  // Toute la voice, la réplique en moins (fondus inverses), puis le rendu posé par-dessus à partir du début de la réplique
-  const sortie = new AudioBuffer({ numberOfChannels: 2, length: voice.length, sampleRate: sr });
-  const i0 = Math.round((debut / 1000) * sr);
-  const n = Math.round((segment / 1000) * sr);
-  const nf = Math.max(1, Math.round(f * sr));
-  for (let c = 0; c < 2; c++) {
-    const d = sortie.getChannelData(c);
-    d.set(voice.getChannelData(Math.min(c, voice.numberOfChannels - 1)));
-    for (let k = 0; k < n && i0 + k < d.length; k++) {
-      const enveloppe = Math.min(1, k / nf, (n - k) / nf);
-      d[i0 + k] *= 1 - enveloppe;
-    }
-    const r = rendu.getChannelData(c);
-    for (let k = 0; k < r.length && i0 + k < d.length; k++) d[i0 + k] += r[k];
-  }
-  return { tampon: sortie, fin_ms: Math.min(dureeVoice, fin + traine) };
+  return ctx.startRendering();
 }
 
 function plagesDe(plages: PlageEffet[], type: TypeEffet): PlageEffet[] {

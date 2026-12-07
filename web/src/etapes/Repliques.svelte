@@ -9,8 +9,8 @@
   import EditeurRepliques from "../composants/EditeurRepliques.svelte";
   import EnteteEtape from "../composants/EnteteEtape.svelte";
   import { api } from "../lib/api.ts";
-  import { voiceAvecEffets } from "../lib/effets.ts";
-  import { chargerTampon, Lecteur } from "../lib/lecteur.ts";
+  import { ADRESSE_VOIX_TEST, effetSurVoixTest } from "../lib/effets.ts";
+  import { chargerTampon, contexteAudio, Lecteur } from "../lib/lecteur.ts";
   import { couleurDe, dansUnChamp } from "../lib/outils.ts";
   import type { ProjetOuvert } from "../lib/projet.svelte.ts";
   import { studio } from "../lib/studio.svelte.ts";
@@ -92,6 +92,7 @@
   });
 
   onDestroy(() => {
+    arreterTest();
     lacher();
     if (minuterie) clearTimeout(minuterie);
     if (sale) void enregistrer();
@@ -112,7 +113,7 @@
   };
   lecteur.surFin = () => {
     enLecture = false;
-    ecouteNormale();
+    arreterTest();
   };
 
   $effect(() => {
@@ -160,7 +161,7 @@
   const dureeImageMs = $derived(1000 / ipsCible(p.source.video.ips));
   function pas(images: number) {
     lecteur.pause();
-    ecouteNormale();
+    arreterTest();
     enLecture = false;
     const cible = Math.max(0, Math.min(duree, (Math.round(position / dureeImageMs) + images) * dureeImageMs));
     lecteur.aller(cible);
@@ -173,7 +174,7 @@
   function deplacerTete(ms: number, glisse = false) {
     if (glisse && lecteur.enLecture) {
       lecteur.pause();
-      ecouteNormale();
+      arreterTest();
       enLecture = false;
     }
     lecteur.aller(ms);
@@ -187,47 +188,60 @@
   function basculerEcoute(quoi: "voice" | "original") {
     entendre = quoi;
     lecteur.solo(quoi);
-    avecEffets = false;
   }
 
   function lireReplique(r: Replique) {
-    ecouteNormale();
+    arreterTest();
     lecteur.jouer(r.debut_ms, r.fin_ms);
     enLecture = true;
   }
 
-  /** Lecture ou pause, en revenant à l'écoute normale après une écoute avec les effets. */
+  /** Lecture ou pause (le test d'un effet s'arrête). */
   function basculerLecture() {
-    ecouteNormale();
+    arreterTest();
     lecteur.basculer();
     enLecture = lecteur.enLecture;
   }
 
-  // ---- écouter avec les effets (le même rendu que le jeu, lib/effets.ts) ----
-  /** La piste « effets » est entendue seule pendant cette écoute, puis on revient à la voice ou à l'original. */
-  let avecEffets = $state(false);
-  let calculEffets = $state(false);
-  function ecouteNormale() {
-    if (!avecEffets) return;
-    avecEffets = false;
-    lecteur.solo(entendre);
+  // ---- tester un effet sur la voix de test (le même rendu que le jeu, lib/effets.ts) ----
+  // Pas sur la voice d'origine : elle a souvent déjà l'effet qu'on veut reproduire.
+  let sourceTest: AudioBufferSourceNode | null = null;
+  /** rang de l'effet en cours de test, ou en cours de calcul */
+  let effetTeste = $state<number | null>(null);
+  function arreterTest() {
+    sourceTest?.stop();
+    sourceTest = null;
+    effetTeste = null;
   }
-  async function lireAvecEffets(r: Replique) {
-    if (!tamponVoice || calculEffets) return;
-    calculEffets = true;
+  async function testerEffet(r: Replique, i: number) {
+    const effet = r.effets?.[i];
+    if (!effet) return;
+    const meme = effetTeste === i && sourceTest;
+    arreterTest();
+    if (meme) return; // second clic : on arrête
+    lecteur.pause();
+    enLecture = false;
+    effetTeste = i;
     try {
-      const ecoute = await voiceAvecEffets(tamponVoice, r, r.effets);
-      if (!ecoute) return lireReplique(r);
-      lecteur.pause();
-      lecteur.ajouterPiste("effets", ecoute.tampon, 0);
-      avecEffets = true;
-      lecteur.solo("effets");
-      lecteur.jouer(r.debut_ms, ecoute.fin_ms);
-      enLecture = true;
+      const voix = await chargerTampon(ADRESSE_VOIX_TEST).catch(() => {
+        throw new Error(`voix de test introuvable : dépose un fichier « voix-test.mp3 » dans studio/web/public, puis npm run build`);
+      });
+      const rendu = await effetSurVoixTest(voix, effet);
+      if (effetTeste !== i) return; // un autre test a commencé entre-temps
+      const ctx = contexteAudio();
+      void ctx.resume();
+      const source = ctx.createBufferSource();
+      source.buffer = rendu;
+      source.connect(ctx.destination);
+      source.onended = () => {
+        if (sourceTest === source) arreterTest();
+      };
+      source.start();
+      sourceTest = source;
+      erreurAudio = null;
     } catch (e) {
-      erreurAudio = `Rendu des effets impossible : ${(e as Error).message}`;
-    } finally {
-      calculEffets = false;
+      effetTeste = null;
+      erreurAudio = `Test de l'effet impossible : ${(e as Error).message}`;
     }
   }
 
@@ -572,7 +586,9 @@
     else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       const sens = e.key === "ArrowLeft" ? -1 : 1;
       pas(e.shiftKey ? sens * Math.round(1000 / dureeImageMs) : sens);
-    } else if (e.key === "Enter" && choisie && e.shiftKey) void lireAvecEffets(choisie);
+    } else if (e.key === "Enter" && choisie && e.shiftKey) {
+      if (choisie.effets?.length) void testerEffet(choisie, effetChoisi ?? 0);
+    }
     else if (e.key === "Enter" && choisie) lireReplique(choisie);
     else if ((e.key === "Delete" || e.key === "Backspace") && choisie && effetChoisi !== null) supprimerEffet(choisie, effetChoisi);
     else if ((e.key === "Delete" || e.key === "Backspace") && cibles.length) supprimer(cibles);
@@ -638,11 +654,6 @@
           <h3>Réplique {choisie.id}</h3>
           <span class="espaceur"></span>
           <button class="petit" onclick={() => lireReplique(choisie)}>▶ Écouter <kbd>Entrée</kbd></button>
-          {#if choisie.effets?.length}
-            <button class="petit" onclick={() => lireAvecEffets(choisie)} disabled={!tamponVoice || calculEffets} title="La voice de la réplique avec ses effets, comme le jeu les appliquera à la prise"
-              >▶ Avec les effets <kbd>Maj</kbd> <kbd>Entrée</kbd></button
-            >
-          {/if}
           <button class="petit danger" onclick={() => supprimer([choisie.id])}>Supprimer</button>
         </div>
         <div class="ligne">
@@ -730,6 +741,12 @@
                 </select>
                 <span class="petit discret plage">{plageEnMots(choisie, effet)}</span>
                 <span class="espaceur"></span>
+                <button
+                  class="petit"
+                  class:actif={effetTeste === i}
+                  title="Écouter cet effet, à cette intensité, sur la voix de test (Maj + Entrée pour l'effet choisi)"
+                  onclick={(e) => (e.stopPropagation(), void testerEffet(choisie, i))}>{effetTeste === i ? "■" : "▶"} Tester</button
+                >
                 <button class="petit" title="Retirer cet effet (Suppr quand il est choisi)" onclick={(e) => (e.stopPropagation(), supprimerEffet(choisie, i))}>✕</button>
               </div>
               <label class="ligne intensite">
@@ -916,13 +933,13 @@
     }}
     onchoisirEffet={(i) => (effetChoisi = i)}
     onjouer={(debut, fin) => {
-      ecouteNormale();
+      arreterTest();
       lecteur.jouer(debut, fin);
       enLecture = true;
     }}
   />
   <p class="discret petit">
-    <kbd>Espace</kbd> lecture · <kbd>←</kbd> <kbd>→</kbd> image par image (<kbd>Maj</kbd> : 1 s) · <kbd>Entrée</kbd> écouter la réplique (<kbd>Maj</kbd> : avec ses effets) ·
+    <kbd>Espace</kbd> lecture · <kbd>←</kbd> <kbd>→</kbd> image par image (<kbd>Maj</kbd> : 1 s) · <kbd>Entrée</kbd> écouter la réplique (<kbd>Maj</kbd> : tester l'effet choisi sur la voix de test) ·
     <kbd>↑</kbd> <kbd>↓</kbd> réplique précédente / suivante ·
     <kbd>1</kbd>…<kbd>9</kbd> personnage · <kbd>F</kbd> fusionner avec la suivante (<kbd>Maj</kbd> : la précédente ; plusieurs
     sélectionnées : toutes) · <kbd>C</kbd> couper en deux à la tête de lecture · <kbd>Ctrl</kbd> ou <kbd>Maj</kbd> + clic : sélection
@@ -990,11 +1007,6 @@
         </div>
         {#if cibles.length === 1 && choisie}
           <button role="menuitem" onclick={() => action(() => lireReplique(choisie))}>Écouter <kbd>Entrée</kbd></button>
-          {#if choisie.effets?.length}
-            <button role="menuitem" onclick={() => action(() => void lireAvecEffets(choisie))} disabled={!tamponVoice || calculEffets}
-              >Écouter avec les effets <kbd>Maj</kbd> <kbd>Entrée</kbd></button
-            >
-          {/if}
         {/if}
         {#if cibles.length >= 2}
           <button role="menuitem" disabled={!fusionPossible} onclick={() => action(fusionnerSelection)}>
