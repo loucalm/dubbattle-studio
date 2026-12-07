@@ -15,7 +15,7 @@
   import { identifiantLibre, versIdentifiant } from "../../../commun/identifiants.ts";
   import { ipsCible } from "../../../commun/encodage.ts";
   import { dureeExtrait } from "../../../commun/publication.ts";
-  import { problemesRepliques, trierRepliques } from "../../../commun/repliques.ts";
+  import { fusionnerRepliques, problemesRepliques, trierRepliques } from "../../../commun/repliques.ts";
   import { formaterTemps } from "../../../commun/temps.ts";
   import { detecterParole } from "../../../commun/vad.ts";
   import type { Personnage, Replique, Transcription } from "../../../commun/types.ts";
@@ -207,6 +207,19 @@
     changer(true);
   }
 
+  /** Fusionne la réplique choisie avec la suivante (ou la précédente) : bornes réunies, textes mis bout à bout. */
+  function fusionner(id: number, sens: "suivante" | "precedente") {
+    const resultat = fusionnerRepliques(repliques, id, sens);
+    if (!resultat) return;
+    repliques = resultat.repliques;
+    selection = id;
+    changer(true);
+  }
+  const voisine = (sens: "suivante" | "precedente") => {
+    const i = triees.findIndex((r) => r.id === selection);
+    return i < 0 ? undefined : triees[sens === "suivante" ? i + 1 : i - 1];
+  };
+
   // ---- personnages ----
   let nouveauNom = $state("");
   function ajouterPersonnage() {
@@ -294,6 +307,7 @@
       pas(e.shiftKey ? sens * Math.round(1000 / dureeImageMs) : sens);
     } else if (e.key === "Enter" && choisie) lireReplique(choisie);
     else if ((e.key === "Delete" || e.key === "Backspace") && choisie) supprimer(choisie.id);
+    else if (e.key.toLowerCase() === "f" && choisie) fusionner(choisie.id, e.shiftKey ? "precedente" : "suivante");
     else if (e.key.toLowerCase() === "n") selectionner(nouvelleReplique(position, Math.min(duree, position + 1500)).id);
     else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       const suivante = triees[Math.max(0, Math.min(triees.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
@@ -389,6 +403,14 @@
             Whisper propose : « {motsDe(choisie.debut_ms, choisie.fin_ms)} »
           </button>
         {/if}
+        <div class="ligne">
+          <button class="petit" onclick={() => fusionner(choisie.id, "precedente")} disabled={!voisine("precedente")}>
+            Fusionner avec la précédente <kbd>Maj</kbd>+<kbd>F</kbd>
+          </button>
+          <button class="petit" onclick={() => fusionner(choisie.id, "suivante")} disabled={!voisine("suivante")}>
+            Fusionner avec la suivante <kbd>F</kbd>
+          </button>
+        </div>
         {#each problemesDe(choisie.id) as pb, i (i)}
           <p class="petit" class:erreur={pb.grave} class:attention={!pb.grave}>{pb.message}</p>
         {/each}
@@ -500,7 +522,7 @@
   <p class="discret petit">
     <kbd>Espace</kbd> lecture · <kbd>←</kbd> <kbd>→</kbd> image par image (<kbd>Maj</kbd> : 1 s) · <kbd>Entrée</kbd> écouter la réplique ·
     <kbd>↑</kbd> <kbd>↓</kbd> réplique précédente / suivante ·
-    <kbd>1</kbd>…<kbd>9</kbd> personnage · <kbd>Suppr</kbd> supprimer · <kbd>Ctrl</kbd> + molette : zoom
+    <kbd>1</kbd>…<kbd>9</kbd> personnage · <kbd>F</kbd> fusionner avec la suivante (<kbd>Maj</kbd> : la précédente) · <kbd>Suppr</kbd> supprimer · <kbd>Ctrl</kbd> + molette : zoom
   </p>
 
   <table class="liste">

@@ -76,6 +76,35 @@ export function problemesRepliques(
   return problemes;
 }
 
+/**
+ * Fusionne la réplique `id` avec sa voisine dans le temps (la suivante, ou la précédente) :
+ * une seule réplique de la plus petite borne de début à la plus grande borne de fin, textes mis bout à bout
+ * dans l'ordre du temps. Elle garde l'id et le personnage de `id` ; la voisine disparaît (son id n'est
+ * jamais réutilisé). Renvoie null s'il n'y a pas de voisine de ce côté.
+ */
+export function fusionnerRepliques(
+  repliques: Replique[],
+  id: number,
+  sens: "suivante" | "precedente",
+): { repliques: Replique[]; retiree: number } | null {
+  const triees = trierRepliques(repliques);
+  const i = triees.findIndex((r) => r.id === id);
+  const voisine = i < 0 ? undefined : triees[sens === "suivante" ? i + 1 : i - 1];
+  if (!voisine) return null;
+  const gardee = triees[i];
+  const [premiere, seconde] = sens === "suivante" ? [gardee, voisine] : [voisine, gardee];
+  const fusion: Replique = {
+    ...gardee,
+    debut_ms: Math.min(premiere.debut_ms, seconde.debut_ms),
+    fin_ms: Math.max(premiere.fin_ms, seconde.fin_ms),
+    texte: [premiere.texte.trim(), seconde.texte.trim()].filter(Boolean).join(" "),
+  };
+  return {
+    repliques: repliques.filter((r) => r.id !== voisine.id).map((r) => (r.id === id ? fusion : r)),
+    retiree: voisine.id,
+  };
+}
+
 /** Plus grand id + 1, sans jamais redescendre sous le compteur du projet. */
 export function prochainIdReplique(repliques: Replique[], compteur: number): number {
   const max = repliques.reduce((m, r) => Math.max(m, r.id), 0);

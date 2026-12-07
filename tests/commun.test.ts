@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { caleSurImage, formaterTemps, lireTemps } from "../commun/temps.ts";
 import { identifiantDepuisFichier, identifiantLibre, identifiantValide, versIdentifiant } from "../commun/identifiants.ts";
-import { decalerRepliques, problemesRepliques, prochainIdReplique } from "../commun/repliques.ts";
+import { decalerRepliques, fusionnerRepliques, problemesRepliques, prochainIdReplique } from "../commun/repliques.ts";
 import {
   argumentImagesCles,
   debutsRepliques,
@@ -85,6 +85,22 @@ describe("répliques", () => {
     );
     const types = problemes.map((p) => `${p.replique}:${p.type}`).sort();
     expect(types).toEqual(["1:chevauchement", "2:chevauchement", "2:trop_courte", "3:sans_personnage", "3:sans_texte"]);
+  });
+
+  it("fusionne une réplique avec sa voisine, textes dans l'ordre du temps", () => {
+    const avec3 = [...repliques, { id: 3, personnage: "jack", debut_ms: 4000, fin_ms: 5000, texte: " c " }];
+    const suivante = fusionnerRepliques(avec3, 1, "suivante")!;
+    expect(suivante.retiree).toBe(3);
+    expect(suivante.repliques).toEqual([
+      { id: 1, personnage: "jack", debut_ms: 1000, fin_ms: 5000, texte: "a c" },
+      repliques[1],
+    ]);
+    // vers la précédente : la réplique gardée est la 2, son texte passe après
+    const precedente = fusionnerRepliques(avec3, 2, "precedente")!;
+    expect(precedente.retiree).toBe(3);
+    expect(precedente.repliques.find((r) => r.id === 2)).toEqual({ id: 2, personnage: "rose", debut_ms: 4000, fin_ms: 9000, texte: "c b" });
+    expect(fusionnerRepliques(avec3, 2, "suivante")).toBeNull();
+    expect(fusionnerRepliques(avec3, 1, "precedente")).toBeNull();
   });
 
   it("ne réutilise jamais un id", () => {
