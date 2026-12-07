@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { caleSurImage, formaterTemps, lireTemps } from "../commun/temps.ts";
 import { identifiantDepuisFichier, identifiantLibre, identifiantValide, versIdentifiant } from "../commun/identifiants.ts";
-import { decalerRepliques, fusionnerRepliques, problemesRepliques, prochainIdReplique } from "../commun/repliques.ts";
+import {
+  couperReplique,
+  decalerRepliques,
+  fusionnerPlusieurs,
+  fusionnerRepliques,
+  problemesRepliques,
+  prochainIdReplique,
+  sontConsecutives,
+} from "../commun/repliques.ts";
 import {
   argumentImagesCles,
   debutsRepliques,
@@ -101,6 +109,38 @@ describe("répliques", () => {
     expect(precedente.repliques.find((r) => r.id === 2)).toEqual({ id: 2, personnage: "rose", debut_ms: 4000, fin_ms: 9000, texte: "c b" });
     expect(fusionnerRepliques(avec3, 2, "suivante")).toBeNull();
     expect(fusionnerRepliques(avec3, 1, "precedente")).toBeNull();
+  });
+
+  it("fusionne plusieurs répliques seulement si elles se suivent", () => {
+    const quatre = [
+      ...repliques,
+      { id: 3, personnage: "jack", debut_ms: 4000, fin_ms: 5000, texte: "c" },
+      { id: 4, personnage: "cal", debut_ms: 6000, fin_ms: 7000, texte: "d" },
+    ];
+    expect(sontConsecutives(quatre, [3, 1, 4])).toBe(true);
+    expect(sontConsecutives(quatre, [1, 4])).toBe(false);
+    expect(fusionnerPlusieurs(quatre, [1, 4], 1)).toBeNull();
+    const res = fusionnerPlusieurs(quatre, [4, 3, 1], 4)!;
+    expect(res.retirees.sort()).toEqual([1, 3]);
+    expect(res.repliques).toEqual([repliques[1], { id: 4, personnage: "cal", debut_ms: 1000, fin_ms: 7000, texte: "a c d" }]);
+  });
+
+  it("coupe une réplique en deux, le texte d'après les mots de la transcription ou le temps", () => {
+    const r = [{ id: 5, personnage: "rose", debut_ms: 0, fin_ms: 4000, texte: "un deux trois quatre" }];
+    const mots = [
+      { debut_ms: 100, fin_ms: 300 },
+      { debut_ms: 400, fin_ms: 600 },
+      { debut_ms: 700, fin_ms: 900 },
+      { debut_ms: 3000, fin_ms: 3500 },
+    ];
+    const avecMots = couperReplique(r, 5, 2000, 9, mots)!;
+    expect(avecMots.repliques).toEqual([
+      { id: 5, personnage: "rose", debut_ms: 0, fin_ms: 2000, texte: "un deux trois" },
+      { id: 9, personnage: "rose", debut_ms: 2000, fin_ms: 4000, texte: "quatre" },
+    ]);
+    expect(couperReplique(r, 5, 1000, 9)!.repliques.map((x) => x.texte)).toEqual(["un", "deux trois quatre"]);
+    expect(couperReplique(r, 5, 50, 9)).toBeNull();
+    expect(couperReplique(r, 5, 5000, 9)).toBeNull();
   });
 
   it("ne réutilise jamais un id", () => {

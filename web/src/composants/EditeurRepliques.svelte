@@ -1,7 +1,8 @@
 <script lang="ts">
   // Éditeur de répliques sur la forme d'onde de la voice, repris de la V2 (RegionEditor.tsx).
   // Glisser sur une zone vide : nouvelle réplique · glisser un bord : l'étirer · glisser le corps :
-  // la déplacer · clic : la sélectionner · clic sur la règle : se placer. Ctrl + molette : zoom.
+  // la déplacer · clic : la sélectionner (Ctrl ou Maj + clic : l'ajouter à la sélection) · clic droit :
+  // menu d'actions · clic sur la règle : se placer. Ctrl + molette : zoom.
   import { onMount } from "svelte";
   import { picsTampon } from "../lib/outils.ts";
   import { couleurPersonnage } from "../../../commun/couleurs.ts";
@@ -13,10 +14,12 @@
     repliques,
     personnages,
     selection,
+    selectionnees = [],
     position,
     enLecture,
     survol = true,
     onselect,
+    onmenu,
     onchange,
     onfin,
     oncreate,
@@ -27,11 +30,16 @@
     repliques: Replique[];
     personnages: Personnage[];
     selection: number | null;
+    /** toutes les répliques sélectionnées (sélection multiple), dessinées en surbrillance */
+    selectionnees?: number[];
     position: number;
     enLecture: boolean;
     /** montre la réplique sous la souris */
     survol?: boolean;
-    onselect: (id: number | null) => void;
+    /** ajouter : Ctrl ou Maj était enfoncé (ajout ou retrait de la sélection) */
+    onselect: (id: number | null, ajouter?: boolean) => void;
+    /** clic droit : la réplique sous la souris (ou null), l'instant visé et la position à l'écran */
+    onmenu?: (id: number | null, ms: number, x: number, y: number) => void;
     onchange: (id: number, debut: number, fin: number) => void;
     /** fin d'un glisser : le moment d'enregistrer */
     onfin: () => void;
@@ -135,7 +143,7 @@
       const w = Math.max(1, x1 - x0);
       const y0 = REGLE + c * hauteurCouloir;
       const teinte = couleur(r.personnage);
-      const choisie = r.id === selection;
+      const choisie = r.id === selection || selectionnees.includes(r.id);
       ctx.fillStyle = teinte;
       ctx.globalAlpha = choisie ? 0.34 : 0.17;
       ctx.fillRect(x0, y0, w, hauteurCouloir);
@@ -193,7 +201,7 @@
   }
 
   $effect(() => {
-    void [pics, largeur, repliques, personnages, selection, position, provisoire, couloirs];
+    void [pics, largeur, repliques, personnages, selection, selectionnees, position, provisoire, couloirs];
     dessiner();
   });
 
@@ -274,6 +282,8 @@
   }
 
   function appui(e: PointerEvent) {
+    // le clic droit ouvre le menu (contextmenu), il ne crée ni ne déplace rien
+    if (e.button !== 0) return;
     // pas de sélection de texte ni de glisser natif ; un champ en cours de saisie perd le focus
     e.preventDefault();
     (document.activeElement as HTMLElement | null)?.blur();
@@ -328,6 +338,7 @@
   }
 
   function relache(e: PointerEvent) {
+    if (e.button !== 0) return;
     const g = glisse;
     glisse = { ...glisse, mode: "rien", id: null };
     if (g.mode === "tete") {
@@ -344,9 +355,18 @@
         onseek(tempsA(e.clientX));
       }
     } else if (g.id !== null) {
-      onselect(g.id);
+      onselect(g.id, !g.bouge && (e.ctrlKey || e.metaKey || e.shiftKey));
       if (g.bouge) onfin();
     }
+  }
+
+  function menuContextuel(e: MouseEvent) {
+    e.preventDefault();
+    if (!onmenu) return;
+    survolee = null;
+    const c = toucher(e.clientX, e.clientY);
+    const id = c.mode === "deplacer" || c.mode === "gauche" || c.mode === "droite" ? c.id : null;
+    onmenu(id, tempsA(e.clientX), e.clientX, e.clientY);
   }
 
   function molette(e: WheelEvent) {
@@ -366,6 +386,7 @@
       onpointermove={deplacement}
       onpointerup={relache}
       onpointerleave={() => (survolee = null)}
+      oncontextmenu={menuContextuel}
     ></canvas>
   </div>
   {#if survolee && repliqueSurvolee}

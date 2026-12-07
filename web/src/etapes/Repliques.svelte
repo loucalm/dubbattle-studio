@@ -15,7 +15,15 @@
   import { identifiantLibre, versIdentifiant } from "../../../commun/identifiants.ts";
   import { ipsCible } from "../../../commun/encodage.ts";
   import { dureeExtrait } from "../../../commun/publication.ts";
-  import { fusionnerRepliques, problemesRepliques, trierRepliques } from "../../../commun/repliques.ts";
+  import {
+    couperReplique,
+    fusionnerPlusieurs,
+    fusionnerRepliques,
+    MARGE_COUPE_MS,
+    problemesRepliques,
+    sontConsecutives,
+    trierRepliques,
+  } from "../../../commun/repliques.ts";
   import { formaterTemps } from "../../../commun/temps.ts";
   import { detecterParole } from "../../../commun/vad.ts";
   import type { Personnage, Replique, Transcription } from "../../../commun/types.ts";
@@ -174,9 +182,23 @@
   const problemes = $derived(problemesRepliques(repliques, duree, personnages));
   const problemesDe = (id: number) => problemes.filter((x) => x.replique === id);
 
-  function selectionner(id: number | null, montrer = false) {
-    selection = id;
-    if (id !== null && montrer) editeur?.montrer(id);
+  // sélection multiple (Ctrl ou Maj + clic) ; `selection` reste la réplique affichée dans le panneau
+  let selectionnees = $state<number[]>([]);
+  /** Répliques visées par les actions : la sélection multiple, sinon la réplique choisie. */
+  const cibles = $derived(
+    selectionnees.length ? selectionnees.filter((id) => repliques.some((r) => r.id === id)) : selection !== null ? [selection] : [],
+  );
+
+  function selectionner(id: number | null, montrer = false, ajouter = false) {
+    if (ajouter && id !== null) {
+      const deja = cibles.includes(id);
+      selectionnees = deja ? cibles.filter((x) => x !== id) : [...cibles, id];
+      selection = deja ? (selectionnees.at(-1) ?? null) : id;
+    } else {
+      selectionnees = id === null ? [] : [id];
+      selection = id;
+    }
+    if (selection !== null && montrer) editeur?.montrer(selection);
   }
 
   function modifierReplique(id: number, changements: Partial<Replique>, immediat = false) {
@@ -200,10 +222,18 @@
     return r;
   }
 
-  function supprimer(id: number) {
-    const i = triees.findIndex((r) => r.id === id);
-    repliques = repliques.filter((r) => r.id !== id);
-    selection = triees[i + 1]?.id ?? triees[i - 1]?.id ?? null;
+  function supprimer(ids: number[]) {
+    if (!ids.length) return;
+    const restantes = triees.filter((r) => !ids.includes(r.id));
+    const i = triees.findIndex((r) => r.id === ids[0]);
+    repliques = repliques.filter((r) => !ids.includes(r.id));
+    const suivante = triees.slice(i).find((r) => !ids.includes(r.id)) ?? restantes.at(-1);
+    selectionner(suivante?.id ?? null);
+    changer(true);
+  }
+
+  function attribuer(ids: number[], personnage: string) {
+    for (const r of repliques) if (ids.includes(r.id)) r.personnage = personnage;
     changer(true);
   }
 
@@ -212,13 +242,54 @@
     const resultat = fusionnerRepliques(repliques, id, sens);
     if (!resultat) return;
     repliques = resultat.repliques;
-    selection = id;
+    selectionner(id);
     changer(true);
   }
-  const voisine = (sens: "suivante" | "precedente") => {
-    const i = triees.findIndex((r) => r.id === selection);
+  const voisine = (sens: "suivante" | "precedente", id = selection) => {
+    const i = triees.findIndex((r) => r.id === id);
     return i < 0 ? undefined : triees[sens === "suivante" ? i + 1 : i - 1];
   };
+
+  /** Fusionne toutes les répliques sélectionnées (elles doivent se suivre) ; garde la réplique choisie. */
+  const fusionPossible = $derived(cibles.length >= 2 && sontConsecutives(repliques, cibles));
+  function fusionnerSelection() {
+    const garder = selection !== null && cibles.includes(selection) ? selection : cibles[0];
+    const resultat = fusionnerPlusieurs(repliques, cibles, garder);
+    if (!resultat) return;
+    repliques = resultat.repliques;
+    selectionner(garder);
+    changer(true);
+  }
+
+  /** Coupe une réplique en deux à un instant (par défaut : la tête de lecture si elle est dedans, sinon le milieu). */
+  function couper(id: number, instant?: number) {
+    const r = repliques.find((x) => x.id === id);
+    if (!r) return;
+    const t = instant ?? (position > r.debut_ms && position < r.fin_ms ? position : (r.debut_ms + r.fin_ms) / 2);
+    const mots = transcription?.segments.flatMap((s) => s.mots) ?? [];
+    const resultat = couperReplique(repliques, id, t, prochainId, mots);
+    if (!resultat) return;
+    prochainId += 1;
+    repliques = resultat.repliques;
+    selectionner(resultat.nouvelle.id);
+    changer(true);
+  }
+  const coupable = (id: number | null, instant: number) => {
+    const r = repliques.find((x) => x.id === id);
+    return !!r && instant >= r.debut_ms + MARGE_COUPE_MS && instant <= r.fin_ms - MARGE_COUPE_MS;
+  };
+
+  // ---- menu du clic droit ----
+  let menu = $state<{ x: number; y: number; id: number | null; ms: number } | null>(null);
+  function ouvrirMenu(id: number | null, ms: number, x: number, y: number) {
+    // clic droit sur une réplique hors de la sélection : elle devient la sélection
+    if (id !== null && !cibles.includes(id)) selectionner(id);
+    menu = { x: Math.min(x, window.innerWidth - 270), y: Math.min(y, window.innerHeight - 320), id, ms };
+  }
+  function action(faire: () => void) {
+    menu = null;
+    faire();
+  }
 
   // ---- personnages ----
   let nouveauNom = $state("");
@@ -306,8 +377,10 @@
       const sens = e.key === "ArrowLeft" ? -1 : 1;
       pas(e.shiftKey ? sens * Math.round(1000 / dureeImageMs) : sens);
     } else if (e.key === "Enter" && choisie) lireReplique(choisie);
-    else if ((e.key === "Delete" || e.key === "Backspace") && choisie) supprimer(choisie.id);
+    else if ((e.key === "Delete" || e.key === "Backspace") && cibles.length) supprimer(cibles);
+    else if (e.key.toLowerCase() === "f" && cibles.length >= 2) fusionnerSelection();
     else if (e.key.toLowerCase() === "f" && choisie) fusionner(choisie.id, e.shiftKey ? "precedente" : "suivante");
+    else if (e.key.toLowerCase() === "c" && choisie) couper(choisie.id);
     else if (e.key.toLowerCase() === "n") selectionner(nouvelleReplique(position, Math.min(duree, position + 1500)).id);
     else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       const suivante = triees[Math.max(0, Math.min(triees.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
@@ -315,10 +388,13 @@
         selectionner(suivante.id, true);
         lecteur.aller(suivante.debut_ms);
       }
-    } else if (/^[1-9]$/.test(e.key) && choisie) {
+    } else if (/^[1-9]$/.test(e.key) && cibles.length) {
       const perso = personnages[Number(e.key) - 1];
-      if (perso) modifierReplique(choisie.id, { personnage: perso.id }, true);
-    } else if (e.key === "Escape") selectionner(null);
+      if (perso) attribuer(cibles, perso.id);
+    } else if (e.key === "Escape") {
+      if (menu) menu = null;
+      else selectionner(null);
+    }
     else return;
     e.preventDefault();
   }
@@ -362,7 +438,7 @@
           <h3>Réplique {choisie.id}</h3>
           <span class="espaceur"></span>
           <button class="petit" onclick={() => lireReplique(choisie)}>▶ Écouter <kbd>Entrée</kbd></button>
-          <button class="petit danger" onclick={() => supprimer(choisie.id)}>Supprimer</button>
+          <button class="petit danger" onclick={() => supprimer([choisie.id])}>Supprimer</button>
         </div>
         <div class="ligne">
           <label class="champ">
@@ -403,14 +479,35 @@
             Whisper propose : « {motsDe(choisie.debut_ms, choisie.fin_ms)} »
           </button>
         {/if}
-        <div class="ligne">
-          <button class="petit" onclick={() => fusionner(choisie.id, "precedente")} disabled={!voisine("precedente")}>
-            Fusionner avec la précédente <kbd>Maj</kbd>+<kbd>F</kbd>
-          </button>
-          <button class="petit" onclick={() => fusionner(choisie.id, "suivante")} disabled={!voisine("suivante")}>
-            Fusionner avec la suivante <kbd>F</kbd>
-          </button>
-        </div>
+        {#if cibles.length >= 2}
+          <div class="ligne">
+            <span class="petit">{cibles.length} répliques sélectionnées</span>
+            <button
+              class="petit"
+              onclick={fusionnerSelection}
+              disabled={!fusionPossible}
+              title={fusionPossible ? "" : "Elles doivent se suivre, sans autre réplique entre elles"}
+            >
+              Fusionner la sélection <kbd>F</kbd>
+            </button>
+          </div>
+        {:else}
+          <div class="ligne">
+            <button class="petit" onclick={() => fusionner(choisie.id, "precedente")} disabled={!voisine("precedente")}>
+              Fusionner avec la précédente <kbd>Maj</kbd>+<kbd>F</kbd>
+            </button>
+            <button class="petit" onclick={() => fusionner(choisie.id, "suivante")} disabled={!voisine("suivante")}>
+              Fusionner avec la suivante <kbd>F</kbd>
+            </button>
+            <button
+              class="petit"
+              onclick={() => couper(choisie.id)}
+              title="À la tête de lecture si elle est dans la réplique, sinon au milieu"
+            >
+              Couper en deux <kbd>C</kbd>
+            </button>
+          </div>
+        {/if}
         {#each problemesDe(choisie.id) as pb, i (i)}
           <p class="petit" class:erreur={pb.grave} class:attention={!pb.grave}>{pb.message}</p>
         {/each}
@@ -510,10 +607,12 @@
     {repliques}
     {personnages}
     {selection}
+    {selectionnees}
     {position}
     {enLecture}
     survol={apercuSurvol}
-    onselect={(id) => selectionner(id)}
+    onselect={(id, ajouter) => selectionner(id, false, ajouter)}
+    onmenu={ouvrirMenu}
     onchange={(id, debut, fin) => modifierReplique(id, { debut_ms: debut, fin_ms: fin })}
     onfin={() => changer(true)}
     oncreate={(debut, fin) => selectionner(nouvelleReplique(debut, fin).id)}
@@ -522,7 +621,9 @@
   <p class="discret petit">
     <kbd>Espace</kbd> lecture · <kbd>←</kbd> <kbd>→</kbd> image par image (<kbd>Maj</kbd> : 1 s) · <kbd>Entrée</kbd> écouter la réplique ·
     <kbd>↑</kbd> <kbd>↓</kbd> réplique précédente / suivante ·
-    <kbd>1</kbd>…<kbd>9</kbd> personnage · <kbd>F</kbd> fusionner avec la suivante (<kbd>Maj</kbd> : la précédente) · <kbd>Suppr</kbd> supprimer · <kbd>Ctrl</kbd> + molette : zoom
+    <kbd>1</kbd>…<kbd>9</kbd> personnage · <kbd>F</kbd> fusionner avec la suivante (<kbd>Maj</kbd> : la précédente ; plusieurs
+    sélectionnées : toutes) · <kbd>C</kbd> couper en deux à la tête de lecture · <kbd>Ctrl</kbd> ou <kbd>Maj</kbd> + clic : sélection
+    multiple · clic droit : actions · <kbd>Suppr</kbd> supprimer · <kbd>Ctrl</kbd> + molette : zoom
   </p>
 
   <table class="liste">
@@ -532,7 +633,15 @@
     <tbody>
       {#each triees as r (r.id)}
         {@const pbs = problemesDe(r.id)}
-        <tr class:choisie={r.id === selection} onclick={() => selectionner(r.id, true)}>
+        <tr
+          class:choisie={cibles.includes(r.id)}
+          onclick={(e) => selectionner(r.id, true, e.ctrlKey || e.metaKey || e.shiftKey)}
+          oncontextmenu={(e) => {
+            e.preventDefault();
+            const t = position > r.debut_ms && position < r.fin_ms ? position : (r.debut_ms + r.fin_ms) / 2;
+            ouvrirMenu(r.id, t, e.clientX, e.clientY);
+          }}
+        >
           <td class="mono discret">{r.id}</td>
           <td>
             <span class="puce" style:--c={couleurDe(personnages, r.personnage)}></span>
@@ -551,6 +660,62 @@
       {/each}
     </tbody>
   </table>
+
+  {#if menu}
+    {@const m = menu}
+    <!-- fond invisible : un clic ailleurs ferme le menu -->
+    <div
+      class="voile"
+      role="presentation"
+      onpointerdown={() => (menu = null)}
+      oncontextmenu={(e) => {
+        e.preventDefault();
+        menu = null;
+      }}
+    ></div>
+    <div class="menu" role="menu" style:left="{m.x}px" style:top="{m.y}px">
+      {#if m.id === null}
+        <button role="menuitem" onclick={() => action(() => selectionner(nouvelleReplique(m.ms, Math.min(duree, m.ms + 1500)).id))}>
+          Nouvelle réplique ici <kbd>N</kbd>
+        </button>
+      {:else}
+        <div class="titre-menu discret petit">
+          {cibles.length >= 2 ? `${cibles.length} répliques sélectionnées` : `Réplique ${m.id}`}
+        </div>
+        {#if cibles.length === 1 && choisie}
+          <button role="menuitem" onclick={() => action(() => lireReplique(choisie))}>Écouter <kbd>Entrée</kbd></button>
+        {/if}
+        {#if cibles.length >= 2}
+          <button role="menuitem" disabled={!fusionPossible} onclick={() => action(fusionnerSelection)}>
+            Fusionner les {cibles.length} répliques <kbd>F</kbd>
+          </button>
+          {#if !fusionPossible}<p class="petit discret note">Elles doivent se suivre, sans autre réplique entre elles.</p>{/if}
+        {:else}
+          <button role="menuitem" disabled={!voisine("precedente", m.id)} onclick={() => action(() => fusionner(m.id!, "precedente"))}>
+            Fusionner avec la précédente <kbd>Maj</kbd>+<kbd>F</kbd>
+          </button>
+          <button role="menuitem" disabled={!voisine("suivante", m.id)} onclick={() => action(() => fusionner(m.id!, "suivante"))}>
+            Fusionner avec la suivante <kbd>F</kbd>
+          </button>
+          <button role="menuitem" disabled={!coupable(m.id, m.ms)} onclick={() => action(() => couper(m.id!, m.ms))}>
+            Couper ici, à {formaterTemps(m.ms)} <kbd>C</kbd>
+          </button>
+        {/if}
+        {#if personnages.length}
+          <div class="titre-menu discret petit">Personnage</div>
+          {#each personnages as perso, i (perso.id)}
+            <button role="menuitem" onclick={() => action(() => attribuer(cibles, perso.id))}>
+              <span class="puce" style:--c={couleurDe(personnages, perso.id)}></span>{perso.nom}
+              {#if i < 9}<kbd>{i + 1}</kbd>{/if}
+            </button>
+          {/each}
+        {/if}
+        <button role="menuitem" class="danger" onclick={() => action(() => supprimer(cibles))}>
+          Supprimer{cibles.length >= 2 ? ` les ${cibles.length}` : ""} <kbd>Suppr</kbd>
+        </button>
+      {/if}
+    </div>
+  {/if}
 {/if}
 
 <style>
@@ -630,5 +795,58 @@
   }
   .etat-enregistrement {
     align-self: center;
+  }
+  .voile {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+  }
+  .menu {
+    position: fixed;
+    z-index: 41;
+    min-width: 250px;
+    display: flex;
+    flex-direction: column;
+    padding: 5px;
+    background: var(--panneau-2);
+    border: 1px solid var(--bordure-forte);
+    border-radius: var(--rayon-petit);
+    box-shadow: var(--ombre);
+  }
+  .menu button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    justify-content: flex-start;
+    background: none;
+    border: none;
+    padding: 6px 8px;
+    border-radius: var(--rayon-petit);
+    text-align: left;
+  }
+  .menu button:hover:not(:disabled) {
+    background: var(--fond-2);
+  }
+  .menu button:disabled {
+    opacity: 0.45;
+  }
+  .menu kbd {
+    margin-left: auto;
+  }
+  .menu .danger {
+    color: var(--erreur, #d9665b);
+  }
+  .titre-menu {
+    padding: 6px 8px 2px;
+    border-top: 1px solid var(--bordure);
+    margin-top: 4px;
+  }
+  .titre-menu:first-child {
+    border-top: none;
+    margin-top: 0;
+  }
+  .note {
+    margin: 0 8px 4px;
   }
 </style>

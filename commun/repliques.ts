@@ -91,18 +91,76 @@ export function fusionnerRepliques(
   const i = triees.findIndex((r) => r.id === id);
   const voisine = i < 0 ? undefined : triees[sens === "suivante" ? i + 1 : i - 1];
   if (!voisine) return null;
-  const gardee = triees[i];
-  const [premiere, seconde] = sens === "suivante" ? [gardee, voisine] : [voisine, gardee];
+  const res = fusionnerPlusieurs(repliques, [id, voisine.id], id)!;
+  return { repliques: res.repliques, retiree: voisine.id };
+}
+
+/** Les répliques `ids` se suivent-elles dans l'ordre du temps, sans autre réplique entre elles ? */
+export function sontConsecutives(repliques: Replique[], ids: number[]): boolean {
+  const rangs = trierRepliques(repliques)
+    .map((r, i) => (ids.includes(r.id) ? i : -1))
+    .filter((i) => i >= 0);
+  return rangs.length === new Set(ids).size && rangs.length > 0 && rangs.at(-1)! - rangs[0] === rangs.length - 1;
+}
+
+/**
+ * Fusionne plusieurs répliques consécutives en une : bornes réunies, textes bout à bout dans l'ordre du temps.
+ * Le résultat garde l'id et le personnage de `garder` ; les autres disparaissent (ids jamais réutilisés).
+ * Null si elles ne se suivent pas (une autre réplique se retrouverait dedans) ou s'il y en a moins de deux.
+ */
+export function fusionnerPlusieurs(
+  repliques: Replique[],
+  ids: number[],
+  garder: number,
+): { repliques: Replique[]; retirees: number[] } | null {
+  if (new Set(ids).size < 2 || !ids.includes(garder) || !sontConsecutives(repliques, ids)) return null;
+  const choisies = trierRepliques(repliques.filter((r) => ids.includes(r.id)));
+  const base = choisies.find((r) => r.id === garder)!;
   const fusion: Replique = {
-    ...gardee,
-    debut_ms: Math.min(premiere.debut_ms, seconde.debut_ms),
-    fin_ms: Math.max(premiere.fin_ms, seconde.fin_ms),
-    texte: [premiere.texte.trim(), seconde.texte.trim()].filter(Boolean).join(" "),
+    ...base,
+    debut_ms: Math.min(...choisies.map((r) => r.debut_ms)),
+    fin_ms: Math.max(...choisies.map((r) => r.fin_ms)),
+    texte: choisies
+      .map((r) => r.texte.trim())
+      .filter(Boolean)
+      .join(" "),
   };
+  const retirees = choisies.filter((r) => r.id !== garder).map((r) => r.id);
   return {
-    repliques: repliques.filter((r) => r.id !== voisine.id).map((r) => (r.id === id ? fusion : r)),
-    retiree: voisine.id,
+    repliques: repliques.filter((r) => !retirees.includes(r.id)).map((r) => (r.id === garder ? fusion : r)),
+    retirees,
   };
+}
+
+/** Une coupe laisse au moins cette durée de chaque côté. */
+export const MARGE_COUPE_MS = 100;
+
+/**
+ * Coupe la réplique `id` en deux à `instant_ms` : la première partie garde l'id, la seconde prend `nouvelId`,
+ * avec le même personnage. Le texte est partagé entre les mots : d'après les mots horodatés de la
+ * transcription quand on les a (combien tombent avant la coupe), sinon au prorata du temps.
+ * Null si l'instant n'est pas à l'intérieur de la réplique (à MARGE_COUPE_MS près).
+ */
+export function couperReplique(
+  repliques: Replique[],
+  id: number,
+  instant_ms: number,
+  nouvelId: number,
+  mots: { debut_ms: number; fin_ms: number }[] = [],
+): { repliques: Replique[]; nouvelle: Replique } | null {
+  const r = repliques.find((x) => x.id === id);
+  const t = Math.round(instant_ms);
+  if (!r || t < r.debut_ms + MARGE_COUPE_MS || t > r.fin_ms - MARGE_COUPE_MS) return null;
+  const morceaux = r.texte.trim().split(/\s+/).filter(Boolean);
+  const milieu = (m: { debut_ms: number; fin_ms: number }) => (m.debut_ms + m.fin_ms) / 2;
+  const dedans = mots.filter((m) => milieu(m) >= r.debut_ms && milieu(m) <= r.fin_ms);
+  const part = dedans.length
+    ? dedans.filter((m) => milieu(m) < t).length / dedans.length
+    : (t - r.debut_ms) / (r.fin_ms - r.debut_ms);
+  const k = Math.round(part * morceaux.length);
+  const premiere: Replique = { ...r, fin_ms: t, texte: morceaux.slice(0, k).join(" ") };
+  const nouvelle: Replique = { ...r, id: nouvelId, debut_ms: t, texte: morceaux.slice(k).join(" ") };
+  return { repliques: [...repliques.map((x) => (x.id === id ? premiere : x)), nouvelle], nouvelle };
 }
 
 /** Plus grand id + 1, sans jamais redescendre sous le compteur du projet. */
