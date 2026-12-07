@@ -26,7 +26,7 @@
     trierRepliques,
   } from "../../../commun/repliques.ts";
   import { calerMots, decouperTexte, motsApresBornes, motsValides } from "../../../commun/mots.ts";
-  import { effetsApresBornes, effetsNormalises, LIBELLES_EFFET, TYPES_EFFET } from "../../../commun/effets.ts";
+  import { effetsApresBornes, effetsNormalises, INTENSITE_DEFAUT, intensiteDe, LIBELLES_EFFET, TYPES_EFFET } from "../../../commun/effets.ts";
   import { formaterTemps } from "../../../commun/temps.ts";
   import { detecterParole } from "../../../commun/vad.ts";
   import type { EffetReplique, Personnage, Replique, Transcription, TypeEffet } from "../../../commun/types.ts";
@@ -218,34 +218,74 @@
   }
 
   // ---- Effets sur la voix (fiche 6.2 et 7.4) ----
-  /** Remplace les effets de la réplique (rangés dans ses bornes ; ceux du même type qui se touchent fusionnent). */
-  function changerEffets(id: number, effets: EffetReplique[]) {
+  // Posés et glissés sur la ligne Effets de la timeline ; type et intensité de l'effet choisi dans le panneau.
+  /** Rang de l'effet choisi dans les effets de la réplique choisie */
+  let effetChoisi = $state<number | null>(null);
+  $effect(() => {
+    void selection;
+    effetChoisi = null;
+  });
+
+  /** Le rang, dans des effets rangés, de celui qui correspond le mieux à `e` (même type, plus grand recouvrement) */
+  function retrouverEffet(effets: EffetReplique[], e: EffetReplique | null): number | null {
+    if (!e) return null;
+    let meilleur: number | null = null;
+    let recouvrement = 0;
+    effets.forEach((x, i) => {
+      const commun = Math.min(x.fin_ms, e.fin_ms) - Math.max(x.debut_ms, e.debut_ms);
+      if (x.type === e.type && commun > recouvrement) {
+        recouvrement = commun;
+        meilleur = i;
+      }
+    });
+    return meilleur;
+  }
+
+  /** Remplace les effets de la réplique, rangés dans ses bornes ; l'effet choisi le reste */
+  function changerEffets(id: number, effets: EffetReplique[], choisi: EffetReplique | null = null) {
     const r = repliques.find((x) => x.id === id);
     if (!r) return;
     const ranges = effetsNormalises(effets, r);
     if (ranges.length) r.effets = ranges;
     else delete r.effets;
+    effetChoisi = retrouverEffet(ranges, choisi);
     changer(true);
   }
 
-  function ajouterEffet(r: Replique) {
-    // par défaut sur le dernier mot (le cas courant : un mot qui résonne), avec un type pas encore posé
-    const type = TYPES_EFFET.find((t) => !r.effets?.some((e) => e.type === t)) ?? "reverbe";
-    const plage = motsValides(r) ? r.mots!.at(-1)! : r;
-    changerEffets(r.id, [...(r.effets ?? []), { type, debut_ms: plage.debut_ms, fin_ms: plage.fin_ms }]);
-  }
-
   function modifierEffet(r: Replique, i: number, changements: Partial<EffetReplique>) {
-    changerEffets(r.id, (r.effets ?? []).map((e, j) => (j === i ? { ...e, ...changements } : e)));
+    const effets = (r.effets ?? []).map((e, j) => (j === i ? { ...e, ...changements } : e));
+    changerEffets(r.id, effets, effets[i]);
   }
 
-  /** Le mot où commence (ou finit) une plage : celui dont le bord est le plus proche. */
-  function motProche(r: Replique, ms: number, bord: "debut_ms" | "fin_ms"): number {
-    let meilleur = 0;
-    r.mots!.forEach((m, i) => {
-      if (Math.abs(m[bord] - ms) < Math.abs(r.mots![meilleur][bord] - ms)) meilleur = i;
-    });
-    return meilleur;
+  function supprimerEffet(r: Replique, i: number) {
+    changerEffets(
+      r.id,
+      (r.effets ?? []).filter((_, j) => j !== i),
+    );
+  }
+
+  /** Fin d'un glisser sur la timeline : les effets de la réplique choisie sont rangés, puis tout est enregistré */
+  function finGlisser() {
+    const r = choisie;
+    if (r?.effets) {
+      const avant = effetChoisi !== null ? r.effets[effetChoisi] : null;
+      const ranges = effetsNormalises(r.effets, r);
+      if (ranges.length) r.effets = ranges;
+      else delete r.effets;
+      effetChoisi = retrouverEffet(ranges, avant);
+    }
+    changer(true);
+  }
+
+  /** « du mot … au mot … » ou les temps, pour décrire une plage */
+  function plageEnMots(r: Replique, e: EffetReplique): string {
+    if (!motsValides(r)) return `${formaterTemps(e.debut_ms)} → ${formaterTemps(e.fin_ms)}`;
+    const textes = decouperTexte(r.texte);
+    const dedans = r.mots!.map((m, i) => ({ m, i })).filter(({ m }) => m.fin_ms > e.debut_ms + 5 && m.debut_ms < e.fin_ms - 5);
+    if (!dedans.length) return "entre deux mots";
+    const premier = textes[dedans[0].i];
+    const dernier = textes[dedans.at(-1)!.i];
+    return dedans.length === 1 ? `« ${premier} »` : `« ${premier} » → « ${dernier} »`;
   }
 
   function modifierReplique(id: number, changements: Partial<Replique>, immediat = false) {
@@ -474,7 +514,9 @@
       const sens = e.key === "ArrowLeft" ? -1 : 1;
       pas(e.shiftKey ? sens * Math.round(1000 / dureeImageMs) : sens);
     } else if (e.key === "Enter" && choisie) lireReplique(choisie);
+    else if ((e.key === "Delete" || e.key === "Backspace") && choisie && effetChoisi !== null) supprimerEffet(choisie, effetChoisi);
     else if ((e.key === "Delete" || e.key === "Backspace") && cibles.length) supprimer(cibles);
+    else if (e.key === "Escape" && effetChoisi !== null) effetChoisi = null;
     else if (e.key.toLowerCase() === "f" && cibles.length >= 2) fusionnerSelection();
     else if (e.key.toLowerCase() === "f" && choisie) fusionner(choisie.id, e.shiftKey ? "precedente" : "suivante");
     else if (e.key.toLowerCase() === "c" && choisie) couper(choisie.id);
@@ -593,62 +635,51 @@
         <div class="effets">
           <div class="ligne">
             <span class="petit">Effets sur la voix :</span>
-            {#if !choisie.effets?.length}<span class="petit discret">aucun</span>{/if}
-            <span class="espaceur"></span>
-            <button class="petit" onclick={() => ajouterEffet(choisie)}>+ Effet</button>
+            {#if !choisie.effets?.length}
+              <span class="petit discret">aucun · glisse dans la ligne Effets, sous les mots, sur le couloir voulu</span>
+            {/if}
           </div>
-          {#each choisie.effets ?? [] as effet, i (i + effet.type + effet.debut_ms)}
-            {@const mots = motsValides(choisie) ? decouperTexte(choisie.texte) : null}
-            <div class="ligne effet" style:--c="var(--effet-{effet.type})">
-              <span class="puce"></span>
-              <select
-                value={effet.type}
-                onchange={(e) => modifierEffet(choisie, i, { type: (e.currentTarget as HTMLSelectElement).value as TypeEffet })}
-              >
-                {#each TYPES_EFFET as t (t)}<option value={t}>{LIBELLES_EFFET[t]}</option>{/each}
-              </select>
-              <span class="espaceur"></span>
-              <button
-                class="petit"
-                title="Retirer cet effet"
-                onclick={() => changerEffets(choisie.id, (choisie.effets ?? []).filter((_, j) => j !== i))}>✕</button
-              >
-              <div class="plage">
-                {#if mots}
-                  <span class="petit">du mot</span>
-                  <select
-                    value={motProche(choisie, effet.debut_ms, "debut_ms")}
-                    onchange={(e) => {
-                      const k = Number((e.currentTarget as HTMLSelectElement).value);
-                      const fin = Math.max(effet.fin_ms, choisie.mots![k].fin_ms);
-                      modifierEffet(choisie, i, { debut_ms: choisie.mots![k].debut_ms, fin_ms: fin });
-                    }}
-                  >
-                    {#each mots as mot, k (k)}<option value={k}>{mot}</option>{/each}
-                  </select>
-                  <span class="petit">au mot</span>
-                  <select
-                    value={motProche(choisie, effet.fin_ms, "fin_ms")}
-                    onchange={(e) => {
-                      const k = Number((e.currentTarget as HTMLSelectElement).value);
-                      const debut = Math.min(effet.debut_ms, choisie.mots![k].debut_ms);
-                      modifierEffet(choisie, i, { debut_ms: debut, fin_ms: choisie.mots![k].fin_ms });
-                    }}
-                  >
-                    {#each mots as mot, k (k)}<option value={k}>{mot}</option>{/each}
-                  </select>
-                {:else}
-                  <span class="petit">de</span>
-                  <ChampTemps valeur={effet.debut_ms} onchange={(ms) => modifierEffet(choisie, i, { debut_ms: ms })} />
-                  <span class="petit">à</span>
-                  <ChampTemps valeur={effet.fin_ms} onchange={(ms) => modifierEffet(choisie, i, { fin_ms: ms })} />
-                {/if}
+          {#each choisie.effets ?? [] as effet, i (i)}
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+            <div class="effet" class:choisi={i === effetChoisi} style:--c="var(--effet-{effet.type})" onclick={() => (effetChoisi = i)}>
+              <div class="ligne">
+                <span class="puce"></span>
+                <select
+                  value={effet.type}
+                  onchange={(e) => modifierEffet(choisie, i, { type: (e.currentTarget as HTMLSelectElement).value as TypeEffet, intensite: undefined })}
+                >
+                  {#each TYPES_EFFET as t (t)}<option value={t}>{LIBELLES_EFFET[t]}</option>{/each}
+                </select>
+                <span class="petit discret plage">{plageEnMots(choisie, effet)}</span>
+                <span class="espaceur"></span>
+                <button class="petit" title="Retirer cet effet (Suppr quand il est choisi)" onclick={(e) => (e.stopPropagation(), supprimerEffet(choisie, i))}>✕</button>
               </div>
+              <label class="ligne intensite">
+                <span class="petit">Intensité</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="5"
+                  value={intensiteDe(effet)}
+                  oninput={(e) => {
+                    // en direct sur la timeline ; rangé et enregistré au relâcher
+                    effet.intensite = Number((e.currentTarget as HTMLInputElement).value);
+                    sale = true;
+                  }}
+                  onchange={(e) => modifierEffet(choisie, i, { intensite: Number((e.currentTarget as HTMLInputElement).value) })}
+                />
+                <span class="mono petit valeur">{intensiteDe(effet)} %</span>
+                {#if intensiteDe(effet) !== INTENSITE_DEFAUT[effet.type]}
+                  <button
+                    class="petit discret"
+                    title="Revenir à l'intensité par défaut ({INTENSITE_DEFAUT[effet.type]} %)"
+                    onclick={() => modifierEffet(choisie, i, { intensite: undefined })}>↺</button
+                  >
+                {/if}
+              </label>
             </div>
           {/each}
-          {#if choisie.effets?.length && !motsValides(choisie)}
-            <span class="petit discret">Calez les mots pour choisir la plage mot par mot.</span>
-          {/if}
         </div>
         {#if cibles.length >= 2}
           <div class="ligne">
@@ -793,7 +824,7 @@
     onselect={(id, ajouter) => selectionner(id, false, ajouter)}
     onmenu={ouvrirMenu}
     onchange={(id, debut, fin) => modifierReplique(id, { debut_ms: debut, fin_ms: fin })}
-    onfin={() => changer(true)}
+    onfin={finGlisser}
     oncreate={(debut, fin) => selectionner(nouvelleReplique(debut, fin).id)}
     onseek={(ms, glisse) => deplacerTete(ms, glisse)}
     onmots={(id, mots) => {
@@ -801,6 +832,13 @@
       if (r) r.mots = mots;
       sale = true;
     }}
+    {effetChoisi}
+    oneffets={(id, effets) => {
+      const r = repliques.find((x) => x.id === id);
+      if (r) r.effets = effets;
+      sale = true;
+    }}
+    onchoisirEffet={(i) => (effetChoisi = i)}
     onjouer={(debut, fin) => {
       lecteur.jouer(debut, fin);
       enLecture = true;
@@ -812,7 +850,9 @@
     <kbd>1</kbd>…<kbd>9</kbd> personnage · <kbd>F</kbd> fusionner avec la suivante (<kbd>Maj</kbd> : la précédente ; plusieurs
     sélectionnées : toutes) · <kbd>C</kbd> couper en deux à la tête de lecture · <kbd>Ctrl</kbd> ou <kbd>Maj</kbd> + clic : sélection
     multiple · clic droit : actions · <kbd>Suppr</kbd> supprimer · <kbd>Ctrl</kbd> + molette : zoom · mots (sous la forme d'onde) :
-    glisser une frontière, un bord ou un mot (<kbd>Alt</kbd> + frontière : séparer deux mots collés), clic pour l'écouter
+    glisser une frontière, un bord ou un mot (<kbd>Alt</kbd> + frontière : séparer deux mots collés), clic pour l'écouter · effets
+    (sous les mots) : glisser dans le couloir d'un effet pour le poser, calé sur les mots (<kbd>Alt</kbd> : sans aimant), clic pour le
+    choisir, <kbd>Suppr</kbd> pour le retirer
   </p>
 
   <table class="liste">
@@ -943,18 +983,37 @@
     gap: 6px;
   }
   .effet {
-    flex-wrap: wrap;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 8px;
+    border: 1px solid var(--bordure);
+    border-left: 3px solid var(--c);
+    border-radius: var(--rayon-petit);
+    cursor: pointer;
+  }
+  .effet .ligne {
+    flex-wrap: nowrap;
+  }
+  .effet.choisi {
+    border-color: var(--texte-2);
+    border-left-color: var(--c);
+    background: var(--panneau-2);
   }
   .effet .plage {
-    flex-basis: 100%;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding-left: 16px;
-  }
-  .effet .plage select {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     min-width: 0;
+  }
+  .effet .intensite input {
     flex: 1;
+    min-width: 0;
+    accent-color: var(--c);
+  }
+  .effet .intensite .valeur {
+    width: 3.5em;
+    text-align: right;
   }
   .effet .puce {
     width: 10px;

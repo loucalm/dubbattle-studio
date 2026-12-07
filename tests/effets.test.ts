@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effetsApresBornes, effetsNormalises, effetsPublies } from "../commun/effets.ts";
+import { effetsApresBornes, effetsNormalises, effetsPublies, intensiteDe } from "../commun/effets.ts";
 import { couperReplique, decalerRepliques, fusionnerPlusieurs } from "../commun/repliques.ts";
 import type { Replique } from "../commun/types.ts";
 
@@ -50,5 +50,25 @@ describe("effets sur la voix", () => {
     expect(refusion.repliques[0].effets).toEqual([{ type: "reverbe", debut_ms: 2500, fin_ms: 3500 }]);
     const decalees = decalerRepliques([r], { entree_ms: 10_000, sortie_ms: 20_000 }, { entree_ms: 9_000, sortie_ms: 20_000 });
     expect(decalees.repliques[0].effets).toEqual([{ type: "reverbe", debut_ms: 3500, fin_ms: 4500 }]);
+  });
+
+  it("garde l'intensité (bornée, absente si c'est celle par défaut) et ne réunit que des plages de même intensité", () => {
+    expect(
+      effetsNormalises(
+        [
+          { type: "reverbe", debut_ms: 1000, fin_ms: 2000, intensite: 140 },
+          { type: "reverbe", debut_ms: 1800, fin_ms: 2600, intensite: 40 },
+          { type: "echo", debut_ms: 3000, fin_ms: 3500, intensite: 70 },
+          { type: "echo", debut_ms: 3500, fin_ms: 4000 },
+        ],
+        bornes,
+      ),
+    ).toEqual([
+      { type: "reverbe", debut_ms: 1000, fin_ms: 2000, intensite: 100 },
+      { type: "reverbe", debut_ms: 2000, fin_ms: 2600, intensite: 40 },
+      { type: "echo", debut_ms: 3000, fin_ms: 4000 },
+    ]);
+    expect(intensiteDe({ type: "telephone", debut_ms: 0, fin_ms: 1 })).toBe(100);
+    expect(intensiteDe({ type: "echo", debut_ms: 0, fin_ms: 1, intensite: 20 })).toBe(20);
   });
 });

@@ -159,6 +159,8 @@ export interface EffetReplique {
   type: TypeEffet;
   debut_ms: number;
   fin_ms: number;
+  /** quantité d'effet, de 0 à 100 % ; absente = valeur par défaut du type (INTENSITE_DEFAUT, commun/effets.ts) */
+  intensite?: number;
 }
 
 /** Temps d'un mot d'une réplique, en ms depuis le début de l'extrait. */
