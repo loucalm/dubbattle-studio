@@ -29,8 +29,9 @@ type Bornes = { debut_ms: number; fin_ms: number };
 
 /**
  * Les effets rangés : dans les bornes, arrondis, intensité entre 0 et 100 (absente si c'est celle par défaut), sans
- * plage trop courte. Deux plages du même type et de même intensité qui se touchent ou se recouvrent ne font plus
- * qu'une ; d'intensités différentes, la seconde commence où finit la première. Dans l'ordre du temps, puis du type.
+ * plage trop courte. Toutes les plages sont sur une seule piste, sans se chevaucher : deux plages du même type et de
+ * même intensité qui se touchent ou se recouvrent ne font plus qu'une ; sinon, la seconde commence où finit la
+ * première. Dans l'ordre du temps.
  */
 export function effetsNormalises(effets: readonly EffetReplique[] | undefined, bornes: Bornes): EffetReplique[] {
   const dedans = (effets ?? [])
@@ -50,11 +51,12 @@ export function effetsNormalises(effets: readonly EffetReplique[] | undefined, b
     .sort((a, b) => a.debut_ms - b.debut_ms || TYPES_EFFET.indexOf(a.type) - TYPES_EFFET.indexOf(b.type));
   const resultat: EffetReplique[] = [];
   for (const e of dedans) {
-    const meme = resultat.findLast((x) => x.type === e.type);
-    if (meme && e.debut_ms <= meme.fin_ms && intensiteDe(meme) === intensiteDe(e)) meme.fin_ms = Math.max(meme.fin_ms, e.fin_ms);
-    else if (meme && e.debut_ms < meme.fin_ms) {
-      // recouvrement d'intensités différentes : la plage d'avant garde son début, celle-ci commence après
-      if (e.fin_ms - meme.fin_ms >= DUREE_MIN_EFFET_MS) resultat.push({ ...e, debut_ms: meme.fin_ms });
+    const avant = resultat.at(-1);
+    if (avant && e.debut_ms <= avant.fin_ms && avant.type === e.type && intensiteDe(avant) === intensiteDe(e))
+      avant.fin_ms = Math.max(avant.fin_ms, e.fin_ms);
+    else if (avant && e.debut_ms < avant.fin_ms) {
+      // recouvrement (autre effet, ou autre intensité) : la plage d'avant garde son début, celle-ci commence après
+      if (e.fin_ms - avant.fin_ms >= DUREE_MIN_EFFET_MS) resultat.push({ ...e, debut_ms: avant.fin_ms });
     } else resultat.push(e);
   }
   return resultat;

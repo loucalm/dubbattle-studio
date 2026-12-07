@@ -5,13 +5,14 @@
   // menu d'actions · clic sur la règle : se placer. Ctrl + molette : zoom.
   // Sous la forme d'onde, les mots de la réplique choisie (bande rythmo) : glisser la frontière entre deux mots,
   // un bord, ou un mot entier (Alt + frontière : séparer deux mots collés) ; clic sur un mot : l'écouter.
-  // Encore dessous, la ligne Effets de la réplique choisie : un couloir par effet (écho, réverbe, téléphone) ; glisser
-  // dans un couloir pose une plage de cet effet, ses bords et son corps se déplacent, calés sur les mots (Alt : sans
-  // aimant) ; clic : la choisir (ses propriétés sont dans le panneau). La traîne qui continue après est esquissée.
+  // Encore dessous, la piste Effets de la réplique choisie, une seule pour tous les effets : glisser dans une place
+  // vide pose une plage du type choisi dans le panneau (`typeNouvelEffet`), ses bords et son corps se déplacent, calés
+  // sur les mots (Alt : sans aimant), sans chevaucher une autre plage ; clic : la choisir (son type et son intensité
+  // sont dans le panneau). La traîne qui continue après est esquissée.
   import { onMount } from "svelte";
   import { picsTampon } from "../lib/outils.ts";
   import { couleurPersonnage } from "../../../commun/couleurs.ts";
-  import { DUREE_MIN_EFFET_MS, intensiteDe, LIBELLES_EFFET, TRAINE_MS, TYPES_EFFET } from "../../../commun/effets.ts";
+  import { DUREE_MIN_EFFET_MS, intensiteDe, LIBELLES_EFFET, TRAINE_MS } from "../../../commun/effets.ts";
   import { decouperTexte, DUREE_MIN_MOT_MS, motsValides } from "../../../commun/mots.ts";
   import type { EffetReplique, MotReplique, Personnage, Replique, TypeEffet } from "../../../commun/types.ts";
 
@@ -34,6 +35,7 @@
     onmots,
     onjouer,
     effetChoisi = null,
+    typeNouvelEffet = "reverbe",
     oneffets,
     onchoisirEffet,
   }: {
@@ -64,6 +66,8 @@
     onjouer?: (debut: number, fin: number) => void;
     /** rang de l'effet choisi dans les effets de la réplique choisie */
     effetChoisi?: number | null;
+    /** type d'une plage posée en glissant dans une place vide de la piste Effets */
+    typeNouvelEffet?: TypeEffet;
     /** les effets de la réplique ont été posés ou glissés (rangés par le parent à la fin du glisser, `onfin`) */
     oneffets?: (id: number, effets: EffetReplique[]) => void;
     onchoisirEffet?: (index: number | null) => void;
@@ -71,8 +75,8 @@
 
   const HAUTEUR_ONDE = 190;
   const LIGNE_MOTS = 38;
-  const COULOIR_EFFET = 14;
-  const LIGNE_EFFETS = TYPES_EFFET.length * COULOIR_EFFET + 6;
+  const COULOIR_EFFET = 18;
+  const LIGNE_EFFETS = COULOIR_EFFET + 8;
   const Y_EFFETS = HAUTEUR_ONDE + LIGNE_MOTS;
   const HAUTEUR = Y_EFFETS + LIGNE_EFFETS;
   const AIMANT_PX = 8;
@@ -299,7 +303,7 @@
   /** Couleur d'un effet, prise dans les variables de style (tokens.css) */
   const couleurEffet = (type: TypeEffet) =>
     getComputedStyle(document.documentElement).getPropertyValue(`--effet-${type}`).trim() || "#b07cd8";
-  const yCouloir = (type: TypeEffet) => Y_EFFETS + 4 + TYPES_EFFET.indexOf(type) * COULOIR_EFFET;
+  const Y_PLAGES = Y_EFFETS + 4;
 
   function dessinerEffets(ctx: CanvasRenderingContext2D) {
     ctx.fillStyle = "#121110";
@@ -313,7 +317,7 @@
     if (!r) {
       ctx.fillStyle = "#8a8378";
       ctx.font = "italic 12px Segoe UI, system-ui, sans-serif";
-      ctx.fillText("Effets : choisis une réplique pour poser écho, réverbe ou téléphone.", vue.a + 10, Y_EFFETS + LIGNE_EFFETS / 2);
+      ctx.fillText("Effets : choisis une réplique pour poser des effets sur sa voix.", vue.a + 10, Y_EFFETS + LIGNE_EFFETS / 2);
       return;
     }
     // la réplique, où l'on peut poser des effets
@@ -321,28 +325,27 @@
     const xb = versX(r.fin_ms);
     ctx.fillStyle = "#1c1a17";
     ctx.fillRect(xa, Y_EFFETS + 1, xb - xa, LIGNE_EFFETS - 1);
-    for (const type of TYPES_EFFET) {
-      const y = yCouloir(type);
-      ctx.fillStyle = "#24211d";
-      ctx.fillRect(xa, y + COULOIR_EFFET - 2, xb - xa, 1);
+    const y = Y_PLAGES;
+    const h = COULOIR_EFFET;
+    const effets = r.effets ?? [];
+    // d'abord les traînes (l'effet continue de sonner après la plage, en s'éteignant), puis les plages par-dessus
+    for (const e of effets) {
+      const force = intensiteDe(e) / 100;
+      if (TRAINE_MS[e.type] <= 0 || force <= 0) continue;
+      const x1 = versX(e.fin_ms);
+      const xt = versX(e.fin_ms + TRAINE_MS[e.type]);
+      const degrade = ctx.createLinearGradient(x1, 0, xt, 0);
+      degrade.addColorStop(0, couleurEffet(e.type));
+      degrade.addColorStop(1, "transparent");
+      ctx.globalAlpha = 0.2 + 0.3 * force;
+      ctx.fillStyle = degrade;
+      ctx.fillRect(x1, y + h - 5, xt - x1, 4);
     }
-    (r.effets ?? []).forEach((e, i) => {
+    effets.forEach((e, i) => {
       const c = couleurEffet(e.type);
-      const y = yCouloir(e.type);
-      const h = COULOIR_EFFET - 3;
       const x0 = versX(e.debut_ms);
       const x1 = versX(e.fin_ms);
       const force = intensiteDe(e) / 100;
-      // la traîne : l'effet continue de sonner après la plage, en s'éteignant
-      if (TRAINE_MS[e.type] > 0 && force > 0) {
-        const xt = versX(e.fin_ms + TRAINE_MS[e.type]);
-        const degrade = ctx.createLinearGradient(x1, 0, xt, 0);
-        degrade.addColorStop(0, c);
-        degrade.addColorStop(1, "transparent");
-        ctx.globalAlpha = 0.25 + 0.35 * force;
-        ctx.fillStyle = degrade;
-        ctx.fillRect(x1, y + 2, xt - x1, h - 4);
-      }
       ctx.globalAlpha = 0.3 + 0.6 * force;
       ctx.fillStyle = c;
       ctx.fillRect(x0, y, Math.max(2, x1 - x0), h);
@@ -351,23 +354,24 @@
       ctx.lineWidth = i === effetChoisi ? 1.5 : 1;
       ctx.strokeRect(x0 + 0.5, y + 0.5, Math.max(1, x1 - x0 - 1), h - 1);
       ctx.lineWidth = 1;
-      if (x1 - x0 > 60) {
+      // le nom de l'effet (et son intensité s'il y a la place) : avec beaucoup d'effets, la couleur ne suffit pas
+      if (x1 - x0 > 16) {
         ctx.save();
         ctx.beginPath();
         ctx.rect(x0 + 2, y, x1 - x0 - 4, h);
         ctx.clip();
         ctx.fillStyle = "#121110";
-        ctx.fillText(`${LIBELLES_EFFET[e.type]} ${intensiteDe(e)} %`, x0 + 4, y + h / 2 + 0.5);
+        const nom = LIBELLES_EFFET[e.type];
+        const avecIntensite = `${nom} ${intensiteDe(e)} %`;
+        ctx.fillText(ctx.measureText(avecIntensite).width < x1 - x0 - 8 ? avecIntensite : nom, x0 + 4, y + h / 2 + 0.5);
         ctx.restore();
       }
     });
-    // le nom des couloirs, au bord gauche de la vue, sauf là où une plage l'affiche déjà
-    const xl = Math.max(vue.a + 4, xa - 72);
-    for (const type of TYPES_EFFET) {
-      if ((r.effets ?? []).some((e) => e.type === type && versX(e.debut_ms) < xl + 64 && versX(e.fin_ms) > xl - 2)) continue;
-      ctx.fillStyle = couleurEffet(type);
-      ctx.globalAlpha = 0.75;
-      ctx.fillText(LIBELLES_EFFET[type], xl, yCouloir(type) + (COULOIR_EFFET - 3) / 2 + 0.5);
+    // le nom de la piste, juste avant la réplique, s'il y a la place
+    const xl = Math.max(vue.a + 4, xa - 48);
+    if (xa - xl >= 44) {
+      ctx.fillStyle = "#8a8378";
+      ctx.fillText("Effets", xl, y + h / 2 + 0.5);
     }
     ctx.globalAlpha = 1;
   }
@@ -497,24 +501,22 @@
 
   const tempsA = (clientX: number) => borner((clientX - canvas.getBoundingClientRect().left) / pxParMs, 0, dureeMs);
 
-  /** Dans la ligne Effets : le couloir sous la souris, et le bord, le corps ou la place vide visés */
-  function toucherEffet(t: number, y: number, tolerance: number): { mode: Mode; id: number | null; effet: number; type: TypeEffet } {
-    const k = borner(Math.floor((y - Y_EFFETS - 4) / COULOIR_EFFET), 0, TYPES_EFFET.length - 1);
-    const type = TYPES_EFFET[k];
+  /** Dans la piste Effets : le bord, le corps ou la place vide visés (une plage posée là prendra `typeNouvelEffet`) */
+  function toucherEffet(t: number, tolerance: number): { mode: Mode; id: number | null; effet: number; type: TypeEffet } {
+    const type = typeNouvelEffet;
     const r = motsChoisie?.r;
     if (!r) return { mode: "rien", id: null, effet: -1, type };
     let meilleur: { mode: Mode; effet: number; distance: number } | null = null;
     (r.effets ?? []).forEach((e, i) => {
-      if (e.type !== type) return;
       for (const [mode, bord] of [["effetGauche", e.debut_ms], ["effetDroite", e.fin_ms]] as const) {
         const d = Math.abs(t - bord);
         if (d <= tolerance && (!meilleur || d < meilleur.distance)) meilleur = { mode, effet: i, distance: d };
       }
     });
     const trouve = meilleur as { mode: Mode; effet: number } | null;
-    if (trouve) return { mode: trouve.mode, id: r.id, effet: trouve.effet, type };
-    const i = (r.effets ?? []).findIndex((e) => e.type === type && t > e.debut_ms && t < e.fin_ms);
-    if (i >= 0) return { mode: "effetDeplacer", id: r.id, effet: i, type };
+    if (trouve) return { mode: trouve.mode, id: r.id, effet: trouve.effet, type: r.effets![trouve.effet].type };
+    const i = (r.effets ?? []).findIndex((e) => t > e.debut_ms && t < e.fin_ms);
+    if (i >= 0) return { mode: "effetDeplacer", id: r.id, effet: i, type: r.effets![i].type };
     if (t >= r.debut_ms && t <= r.fin_ms) return { mode: "effetCreer", id: r.id, effet: -1, type };
     return { mode: "rien", id: null, effet: -1, type };
   }
@@ -535,13 +537,13 @@
     return Math.round(proche);
   }
 
-  /** Nouveaux temps de l'effet pendant un glisser : dans la réplique, sans chevaucher un autre effet du même couloir */
+  /** Nouveaux temps de l'effet pendant un glisser : dans la réplique, sans chevaucher une autre plage */
   function glisserEffet(t: number, libre: boolean) {
     const r = motsChoisie?.r;
     if (!r) return;
     const g = glisseEffet;
     const effets = (r.effets ?? []).map((e) => ({ ...e }));
-    const autres = effets.filter((e, i) => e.type === g.type && i !== g.index);
+    const autres = effets.filter((_, i) => i !== g.index);
     // la place libre autour de l'effet (ou du point de départ, pour un nouvel effet)
     const centre = g.index >= 0 ? (g.debut + g.fin) / 2 : glisse.depart;
     const avant = Math.max(r.debut_ms, ...autres.filter((e) => e.fin_ms <= centre).map((e) => e.fin_ms));
@@ -580,7 +582,7 @@
     const t = tempsA(clientX);
     const tolerance = POIGNEE_PX / pxParMs;
     if (y >= Y_EFFETS) {
-      const c = toucherEffet(t, y, tolerance);
+      const c = toucherEffet(t, tolerance);
       return { mode: c.mode, id: c.id, mot: c.effet };
     }
     if (y >= HAUTEUR_ONDE) {
@@ -624,7 +626,7 @@
     }
     if (cible.mode === "rien") return;
     if (MODES_EFFETS.includes(cible.mode)) {
-      const sous = toucherEffet(t, e.clientY - canvas.getBoundingClientRect().top, POIGNEE_PX / pxParMs);
+      const sous = toucherEffet(t, POIGNEE_PX / pxParMs);
       const eff = sous.effet >= 0 ? motsChoisie?.r.effets?.[sous.effet] : undefined;
       glisseEffet = { index: eff ? sous.effet : -1, type: sous.type, debut: eff?.debut_ms ?? t, fin: eff?.fin_ms ?? t };
       glisse = { mode: cible.mode, id: cible.id, mot: -1, prise: eff ? t - eff.debut_ms : 0, depart: t, x0: e.clientX, bouge: false };

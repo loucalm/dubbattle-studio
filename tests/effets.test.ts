@@ -6,7 +6,7 @@ import type { Replique } from "../commun/types.ts";
 const bornes = { debut_ms: 1000, fin_ms: 5000 };
 
 describe("effets sur la voix", () => {
-  it("range les plages : dans la réplique, sans plage trop courte, le même effet réuni", () => {
+  it("range les plages : dans la réplique, sans plage trop courte, sans chevauchement, le même effet réuni", () => {
     expect(
       effetsNormalises(
         [
@@ -19,9 +19,23 @@ describe("effets sur la voix", () => {
         bornes,
       ),
     ).toEqual([
+      // l'écho de 1200 à 1300 tombait dans la réverbe : une seule piste, il disparaît
       { type: "reverbe", debut_ms: 1000, fin_ms: 1500 },
-      { type: "echo", debut_ms: 1200, fin_ms: 1300 },
       { type: "echo", debut_ms: 3000, fin_ms: 5000 },
+    ]);
+    expect(
+      effetsNormalises(
+        [
+          { type: "telephone", debut_ms: 1000, fin_ms: 2500 },
+          { type: "echo", debut_ms: 2000, fin_ms: 3000 },
+          { type: "reverbe", debut_ms: 3000, fin_ms: 4000 },
+        ],
+        bornes,
+      ),
+    ).toEqual([
+      { type: "telephone", debut_ms: 1000, fin_ms: 2500 },
+      { type: "echo", debut_ms: 2500, fin_ms: 3000 },
+      { type: "reverbe", debut_ms: 3000, fin_ms: 4000 },
     ]);
     expect(effetsPublies({ ...bornes })).toBeUndefined();
   });

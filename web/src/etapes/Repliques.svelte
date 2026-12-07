@@ -264,6 +264,24 @@
   // Posés et glissés sur la ligne Effets de la timeline ; type et intensité de l'effet choisi dans le panneau.
   /** Rang de l'effet choisi dans les effets de la réplique choisie */
   let effetChoisi = $state<number | null>(null);
+  /** Type d'une plage posée en glissant dans la piste Effets : le dernier choisi, gardé dans le navigateur */
+  let typeNouvelEffet = $state<TypeEffet>(typeMemorise());
+  function typeMemorise(): TypeEffet {
+    try {
+      const t = localStorage.getItem("studio.repliques.type-effet") as TypeEffet | null;
+      return t && TYPES_EFFET.includes(t) ? t : "reverbe";
+    } catch {
+      return "reverbe";
+    }
+  }
+  function choisirTypeNouvelEffet(t: TypeEffet) {
+    typeNouvelEffet = t;
+    try {
+      localStorage.setItem("studio.repliques.type-effet", t);
+    } catch {
+      // stockage indisponible : le choix ne dure que la session
+    }
+  }
   $effect(() => {
     void selection;
     effetChoisi = null;
@@ -681,9 +699,18 @@
         </div>
         <div class="effets">
           <div class="ligne">
-            <span class="petit">Effets sur la voix :</span>
+            <span class="petit">Effets sur la voix</span>
+            <span class="espaceur"></span>
+            <label class="petit discret" title="Type de la plage posée en glissant dans une place vide de la piste Effets, sous les mots">
+              Nouvelle plage :
+              <select value={typeNouvelEffet} onchange={(e) => choisirTypeNouvelEffet((e.currentTarget as HTMLSelectElement).value as TypeEffet)}>
+                {#each TYPES_EFFET as t (t)}<option value={t}>{LIBELLES_EFFET[t]}</option>{/each}
+              </select>
+            </label>
+          </div>
+          <div class="ligne">
             {#if !choisie.effets?.length}
-              <span class="petit discret">aucun · glisse dans la ligne Effets, sous les mots, sur le couloir voulu</span>
+              <span class="petit discret">aucun · glisse dans la piste Effets, sous les mots, pour en poser un</span>
             {/if}
           </div>
           {#each choisie.effets ?? [] as effet, i (i)}
@@ -693,7 +720,11 @@
                 <span class="puce"></span>
                 <select
                   value={effet.type}
-                  onchange={(e) => modifierEffet(choisie, i, { type: (e.currentTarget as HTMLSelectElement).value as TypeEffet, intensite: undefined })}
+                  onchange={(e) => {
+                    const type = (e.currentTarget as HTMLSelectElement).value as TypeEffet;
+                    choisirTypeNouvelEffet(type);
+                    modifierEffet(choisie, i, { type, intensite: undefined });
+                  }}
                 >
                   {#each TYPES_EFFET as t (t)}<option value={t}>{LIBELLES_EFFET[t]}</option>{/each}
                 </select>
@@ -877,6 +908,7 @@
       sale = true;
     }}
     {effetChoisi}
+    {typeNouvelEffet}
     oneffets={(id, effets) => {
       const r = repliques.find((x) => x.id === id);
       if (r) r.effets = effets;
@@ -896,7 +928,7 @@
     sélectionnées : toutes) · <kbd>C</kbd> couper en deux à la tête de lecture · <kbd>Ctrl</kbd> ou <kbd>Maj</kbd> + clic : sélection
     multiple · clic droit : actions · <kbd>Suppr</kbd> supprimer · <kbd>Ctrl</kbd> + molette : zoom · mots (sous la forme d'onde) :
     glisser une frontière, un bord ou un mot (<kbd>Alt</kbd> + frontière : séparer deux mots collés), clic pour l'écouter · effets
-    (sous les mots) : glisser dans le couloir d'un effet pour le poser, calé sur les mots (<kbd>Alt</kbd> : sans aimant), clic pour le
+    (sous les mots) : glisser dans une place vide pour poser le type choisi dans le panneau, calé sur les mots (<kbd>Alt</kbd> : sans aimant), clic pour le
     choisir, <kbd>Suppr</kbd> pour le retirer
   </p>
 
