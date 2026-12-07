@@ -39,6 +39,7 @@ import {
 } from "../commun/encodage.ts";
 import { identifiantDepuisFichier, identifiantLibre, identifiantValide, versIdentifiant } from "../commun/identifiants.ts";
 import { libelleModele } from "../commun/modeles.ts";
+import { effetsNormalises } from "../commun/effets.ts";
 import { decalerRepliques } from "../commun/repliques.ts";
 import { caleSurImage } from "../commun/temps.ts";
 import {
@@ -342,6 +343,7 @@ export async function appliquerModification(id: string, m: ModificationProjet): 
               })),
             }
           : {}),
+        ...(Array.isArray(r.effets) && r.effets.length ? { effets: effetsNormalises(r.effets, r) } : {}),
       }));
       const max = Math.max(0, ...ids);
       p.prochain_id_replique = Math.max(p.prochain_id_replique, max + 1);

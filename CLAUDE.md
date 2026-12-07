@@ -28,7 +28,7 @@ Configuration facultative dans `.env` (voir `.env.example`) : dossiers, port, mo
 ## Organisation
 
 ```
-commun/        logique pure partagée serveur / interface, testée : types, temps, répliques, mots (bande rythmo),
+commun/        logique pure partagée serveur / interface, testée : types, temps, répliques, mots (bande rythmo), effets sur la voix,
                recettes d'encodage (ce qui est à refaire), construction des JSON publiés, VAD
 server/        serveur local : routes (API), travaux (workflow), ffmpeg, python, retouche (export et
                import de pistes), publication (git), contrôle, dialogues (fenêtres « Ouvrir » de

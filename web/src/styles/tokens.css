@@ -23,6 +23,10 @@
   --onde-voice: #d4ad5a;
   --tete-lecture: #f4efe6;
   --selection: rgba(212, 173, 90, 0.18);
+  /* plages d'effets sur la voix (étape Répliques) */
+  --effet-echo: #6aa7d6;
+  --effet-reverbe: #b07cd8;
+  --effet-telephone: #5fbfa4;
 
   --police: "Segoe UI", system-ui, -apple-system, sans-serif;
   --police-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;

@@ -8,6 +8,7 @@
   import { onMount } from "svelte";
   import { picsTampon } from "../lib/outils.ts";
   import { couleurPersonnage } from "../../../commun/couleurs.ts";
+  import { TYPES_EFFET } from "../../../commun/effets.ts";
   import { decouperTexte, DUREE_MIN_MOT_MS, motsValides } from "../../../commun/mots.ts";
   import type { MotReplique, Personnage, Replique } from "../../../commun/types.ts";
 
@@ -277,6 +278,17 @@
         ctx.restore();
       }
     });
+    // les plages d'effets sur la voix, par-dessus : un voile et un trait en haut (un couloir par type), de la couleur de l'effet
+    const style = getComputedStyle(document.documentElement);
+    for (const e of m.r.effets ?? []) {
+      const a = versX(e.debut_ms);
+      const w = Math.max(2, versX(e.fin_ms) - a);
+      ctx.fillStyle = style.getPropertyValue(`--effet-${e.type}`).trim() || "#b07cd8";
+      ctx.globalAlpha = 0.16;
+      ctx.fillRect(a, y0 + 1, w, LIGNE_MOTS - 1);
+      ctx.globalAlpha = 1;
+      ctx.fillRect(a, y0 + 1 + 2 * TYPES_EFFET.indexOf(e.type), w, 2); // un couloir par type
+    }
   }
 
   $effect(() => {

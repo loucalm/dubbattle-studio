@@ -148,6 +148,17 @@ export interface Replique {
   texte: string;
   /** temps de chaque mot du texte, pour la bande rythmo (voir commun/mots.ts) ; absent tant qu'ils ne sont pas calés */
   mots?: MotReplique[];
+  /** effets à appliquer à la prise du joueur sur une plage de la réplique (voir commun/effets.ts) */
+  effets?: EffetReplique[];
+}
+
+export type TypeEffet = "echo" | "reverbe" | "telephone";
+
+/** Un effet sur une plage de la réplique, en ms depuis le début de l'extrait. */
+export interface EffetReplique {
+  type: TypeEffet;
+  debut_ms: number;
+  fin_ms: number;
 }
 
 /** Temps d'un mot d'une réplique, en ms depuis le début de l'extrait. */

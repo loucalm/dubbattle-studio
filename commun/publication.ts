@@ -1,6 +1,7 @@
 // Construction des fichiers publiés à partir d'un projet (formats : ../extraits/schema).
 
 import { ipsCible, pisteFabrication } from "./encodage.ts";
+import { effetsPublies } from "./effets.ts";
 import { motsPublies } from "./mots.ts";
 import { trierRepliques } from "./repliques.ts";
 import {
@@ -50,6 +51,7 @@ export function construireRepliques(projet: Projet): RepliquesJson {
     extrait_id: projet.id,
     repliques: trierRepliques(projet.repliques).map((r) => {
       const mots = motsPublies({ ...r, texte: r.texte.trim() });
+      const effets = effetsPublies(r);
       return {
         id: r.id,
         personnage: r.personnage,
@@ -57,6 +59,7 @@ export function construireRepliques(projet: Projet): RepliquesJson {
         fin_ms: Math.round(r.fin_ms),
         texte: r.texte.trim(),
         ...(mots ? { mots } : {}),
+        ...(effets ? { effets } : {}),
       };
     }),
   };

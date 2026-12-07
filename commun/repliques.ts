@@ -1,3 +1,4 @@
+import { effetsNormalises } from "./effets.ts";
 import { decouperTexte, motsValides } from "./mots.ts";
 import type { Decoupe, Personnage, Replique } from "./types.ts";
 
@@ -41,6 +42,7 @@ export function decalerRepliques(
   const decalees = repliques.map((r) => {
     const d = { ...r, debut_ms: r.debut_ms + decalage, fin_ms: r.fin_ms + decalage };
     if (r.mots) d.mots = r.mots.map((m) => ({ ...m, debut_ms: m.debut_ms + decalage, fin_ms: m.fin_ms + decalage }));
+    if (r.effets) d.effets = r.effets.map((e) => ({ ...e, debut_ms: e.debut_ms + decalage, fin_ms: e.fin_ms + decalage }));
     if (d.debut_ms < 0 || d.fin_ms > duree) hors_plage.push(r.id);
     return d;
   });
@@ -136,6 +138,10 @@ export function fusionnerPlusieurs(
     fusion.mots = choisies.flatMap((r) => r.mots!.map((m) => ({ ...m })));
     if (!motsValides(fusion)) delete fusion.mots;
   } else delete fusion.mots;
+  // les effets de chacune, bout à bout (ceux du même type qui se touchent ne font plus qu'un)
+  const effets = effetsNormalises(choisies.flatMap((r) => r.effets ?? []), fusion);
+  if (effets.length) fusion.effets = effets;
+  else delete fusion.effets;
   const retirees = choisies.filter((r) => r.id !== garder).map((r) => r.id);
   return {
     repliques: repliques.filter((r) => !retirees.includes(r.id)).map((r) => (r.id === garder ? fusion : r)),
@@ -171,6 +177,7 @@ export function couperReplique(
     const premiere: Replique = { ...r, fin_ms: t, texte: textes.slice(0, k).join(" "), mots: avant };
     const nouvelle: Replique = { ...r, id: nouvelId, debut_ms: t, texte: textes.slice(k).join(" "), mots: apres };
     for (const x of [premiere, nouvelle]) if (!motsValides(x)) delete x.mots;
+    partagerEffets(r, premiere, nouvelle);
     return { repliques: [...repliques.map((x) => (x.id === id ? premiere : x)), nouvelle], nouvelle };
   }
   const morceaux = r.texte.trim().split(/\s+/).filter(Boolean);
@@ -184,7 +191,17 @@ export function couperReplique(
   const nouvelle: Replique = { ...r, id: nouvelId, debut_ms: t, texte: morceaux.slice(k).join(" ") };
   delete premiere.mots;
   delete nouvelle.mots;
+  partagerEffets(r, premiere, nouvelle);
   return { repliques: [...repliques.map((x) => (x.id === id ? premiere : x)), nouvelle], nouvelle };
+}
+
+/** À la coupe, chaque morceau garde la part des effets qui tombe dans ses bornes. */
+function partagerEffets(r: Replique, premiere: Replique, nouvelle: Replique) {
+  for (const x of [premiere, nouvelle]) {
+    const effets = effetsNormalises(r.effets, x);
+    if (effets.length) x.effets = effets;
+    else delete x.effets;
+  }
 }
 
 /** Plus grand id + 1, sans jamais redescendre sous le compteur du projet. */

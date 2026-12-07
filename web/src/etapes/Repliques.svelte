@@ -26,9 +26,10 @@
     trierRepliques,
   } from "../../../commun/repliques.ts";
   import { calerMots, decouperTexte, motsApresBornes, motsValides } from "../../../commun/mots.ts";
+  import { effetsApresBornes, effetsNormalises, LIBELLES_EFFET, TYPES_EFFET } from "../../../commun/effets.ts";
   import { formaterTemps } from "../../../commun/temps.ts";
   import { detecterParole } from "../../../commun/vad.ts";
-  import type { Personnage, Replique, Transcription } from "../../../commun/types.ts";
+  import type { EffetReplique, Personnage, Replique, Transcription, TypeEffet } from "../../../commun/types.ts";
 
   let { ouvert }: { ouvert: ProjetOuvert } = $props();
 
@@ -66,7 +67,9 @@
   }
 
   async function enregistrer() {
-    if (!sale) return;
+    // un enregistrement à la fois : celui en cours relance le suivant (sinon une réponse plus ancienne
+    // pourrait revenir après et remplacer les dernières modifications)
+    if (!sale || enregistrement) return;
     enregistrement = true;
     sale = false;
     const ok = await ouvert.modifier({
@@ -77,6 +80,7 @@
     versionServeur = ouvert.projet?.modifie_le ?? versionServeur;
     enregistrement = false;
     if (!ok) sale = true;
+    else if (sale) void enregistrer();
   }
 
   // Avant d'annuler ou de rétablir, ce qui attend encore d'être enregistré l'est tout de suite
@@ -213,6 +217,37 @@
     if (selection !== null && montrer) editeur?.montrer(selection);
   }
 
+  // ---- Effets sur la voix (fiche 6.2 et 7.4) ----
+  /** Remplace les effets de la réplique (rangés dans ses bornes ; ceux du même type qui se touchent fusionnent). */
+  function changerEffets(id: number, effets: EffetReplique[]) {
+    const r = repliques.find((x) => x.id === id);
+    if (!r) return;
+    const ranges = effetsNormalises(effets, r);
+    if (ranges.length) r.effets = ranges;
+    else delete r.effets;
+    changer(true);
+  }
+
+  function ajouterEffet(r: Replique) {
+    // par défaut sur le dernier mot (le cas courant : un mot qui résonne), avec un type pas encore posé
+    const type = TYPES_EFFET.find((t) => !r.effets?.some((e) => e.type === t)) ?? "reverbe";
+    const plage = motsValides(r) ? r.mots!.at(-1)! : r;
+    changerEffets(r.id, [...(r.effets ?? []), { type, debut_ms: plage.debut_ms, fin_ms: plage.fin_ms }]);
+  }
+
+  function modifierEffet(r: Replique, i: number, changements: Partial<EffetReplique>) {
+    changerEffets(r.id, (r.effets ?? []).map((e, j) => (j === i ? { ...e, ...changements } : e)));
+  }
+
+  /** Le mot où commence (ou finit) une plage : celui dont le bord est le plus proche. */
+  function motProche(r: Replique, ms: number, bord: "debut_ms" | "fin_ms"): number {
+    let meilleur = 0;
+    r.mots!.forEach((m, i) => {
+      if (Math.abs(m[bord] - ms) < Math.abs(r.mots![meilleur][bord] - ms)) meilleur = i;
+    });
+    return meilleur;
+  }
+
   function modifierReplique(id: number, changements: Partial<Replique>, immediat = false) {
     const r = repliques.find((x) => x.id === id);
     if (!r) return;
@@ -222,6 +257,11 @@
       // les mots suivent : bornes déplacées ou étirées, texte dont le nombre de mots change (recalé)
       if (r.debut_ms !== avant.debut_ms || r.fin_ms !== avant.fin_ms) r.mots = motsApresBornes(r.mots, avant, r);
       if (changements.texte !== undefined && decouperTexte(r.texte).length !== r.mots.length) calerReplique(r);
+    }
+    // les effets aussi : ils suivent la réplique déplacée, et restent dans ses bornes
+    if (r.effets && (r.debut_ms !== avant.debut_ms || r.fin_ms !== avant.fin_ms)) {
+      r.effets = effetsApresBornes(r.effets, avant, r);
+      if (!r.effets.length) delete r.effets;
     }
     changer(immediat);
   }
@@ -550,6 +590,66 @@
             {choisie.mots ? "Recaler la réplique" : "Caler les mots"}
           </button>
         </div>
+        <div class="effets">
+          <div class="ligne">
+            <span class="petit">Effets sur la voix :</span>
+            {#if !choisie.effets?.length}<span class="petit discret">aucun</span>{/if}
+            <span class="espaceur"></span>
+            <button class="petit" onclick={() => ajouterEffet(choisie)}>+ Effet</button>
+          </div>
+          {#each choisie.effets ?? [] as effet, i (i + effet.type + effet.debut_ms)}
+            {@const mots = motsValides(choisie) ? decouperTexte(choisie.texte) : null}
+            <div class="ligne effet" style:--c="var(--effet-{effet.type})">
+              <span class="puce"></span>
+              <select
+                value={effet.type}
+                onchange={(e) => modifierEffet(choisie, i, { type: (e.currentTarget as HTMLSelectElement).value as TypeEffet })}
+              >
+                {#each TYPES_EFFET as t (t)}<option value={t}>{LIBELLES_EFFET[t]}</option>{/each}
+              </select>
+              <span class="espaceur"></span>
+              <button
+                class="petit"
+                title="Retirer cet effet"
+                onclick={() => changerEffets(choisie.id, (choisie.effets ?? []).filter((_, j) => j !== i))}>✕</button
+              >
+              <div class="plage">
+                {#if mots}
+                  <span class="petit">du mot</span>
+                  <select
+                    value={motProche(choisie, effet.debut_ms, "debut_ms")}
+                    onchange={(e) => {
+                      const k = Number((e.currentTarget as HTMLSelectElement).value);
+                      const fin = Math.max(effet.fin_ms, choisie.mots![k].fin_ms);
+                      modifierEffet(choisie, i, { debut_ms: choisie.mots![k].debut_ms, fin_ms: fin });
+                    }}
+                  >
+                    {#each mots as mot, k (k)}<option value={k}>{mot}</option>{/each}
+                  </select>
+                  <span class="petit">au mot</span>
+                  <select
+                    value={motProche(choisie, effet.fin_ms, "fin_ms")}
+                    onchange={(e) => {
+                      const k = Number((e.currentTarget as HTMLSelectElement).value);
+                      const debut = Math.min(effet.debut_ms, choisie.mots![k].debut_ms);
+                      modifierEffet(choisie, i, { debut_ms: debut, fin_ms: choisie.mots![k].fin_ms });
+                    }}
+                  >
+                    {#each mots as mot, k (k)}<option value={k}>{mot}</option>{/each}
+                  </select>
+                {:else}
+                  <span class="petit">de</span>
+                  <ChampTemps valeur={effet.debut_ms} onchange={(ms) => modifierEffet(choisie, i, { debut_ms: ms })} />
+                  <span class="petit">à</span>
+                  <ChampTemps valeur={effet.fin_ms} onchange={(ms) => modifierEffet(choisie, i, { fin_ms: ms })} />
+                {/if}
+              </div>
+            </div>
+          {/each}
+          {#if choisie.effets?.length && !motsValides(choisie)}
+            <span class="petit discret">Calez les mots pour choisir la plage mot par mot.</span>
+          {/if}
+        </div>
         {#if cibles.length >= 2}
           <div class="ligne">
             <span class="petit">{cibles.length} répliques sélectionnées</span>
@@ -836,6 +936,31 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  .effets {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .effet {
+    flex-wrap: wrap;
+  }
+  .effet .plage {
+    flex-basis: 100%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-left: 16px;
+  }
+  .effet .plage select {
+    min-width: 0;
+    flex: 1;
+  }
+  .effet .puce {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background: var(--c);
   }
   .ligne.mots {
     border-top: 1px solid var(--bordure);
