@@ -466,11 +466,13 @@ export async function encoderPisteAudio(
   dureeMs: number,
   dest: string,
   suivi: Suivi,
+  /** un silence de la durée du WAV (bed d'un extrait dont la voice est l'audio original) */
+  silence = false,
 ): Promise<void> {
   const filtres = [
     "aformat=channel_layouts=stereo",
     ...(type === "voice" ? ["pan=mono|c0=0.5*c0+0.5*c1"] : []),
-    `volume=${gainDb}dB`,
+    silence ? "volume=0" : `volume=${gainDb}dB`,
     "alimiter=limit=0.89:level=0:latency=1",
     "aresample=48000",
     "apad",

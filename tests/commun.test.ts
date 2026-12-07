@@ -186,6 +186,18 @@ describe("encodage", () => {
     expect(avant("video")).toBe(video);
   });
 
+  it("passer au son original refait la voice et le bed, et dépend de la piste audio", () => {
+    const projet = exempleProjet();
+    const avant = { voice: recette("voice", projet), bed: recette("bed", projet) };
+    projet.voice = { origine: "original" };
+    projet.bed = { origine: "silence" };
+    const original = { voice: recette("voice", projet), bed: recette("bed", projet) };
+    expect(original.voice).not.toBe(avant.voice);
+    expect(original.bed).not.toBe(avant.bed);
+    projet.piste_audio = 1;
+    expect(recette("voice", projet)).not.toBe(original.voice);
+  });
+
   it("ne refait que ce qui a changé", () => {
     const projet = exempleProjet();
     for (const media of ["video", "voice", "bed", "vignette"] as const) {

@@ -57,6 +57,13 @@ describe("fichiers publiés", async () => {
     expect(fabrication!.voice).toEqual({ origine: "separation", moteur: "audio-separator", modele: "htdemucs_ft.yaml" });
   });
 
+  it("fabrication.json accepte le son original comme voice et un silence comme bed", () => {
+    const sansBed = { ...exempleProjet(), voice: { origine: "original" as const }, bed: { origine: "silence" as const } };
+    const fabrication = construireFabrication(sansBed);
+    expect(valider("fabrication", fabrication)).toEqual([]);
+    expect([fabrication!.voice, fabrication!.bed]).toEqual([{ origine: "original" }, { origine: "silence" }]);
+  });
+
   it("catalogue.json respecte le schéma", () => {
     const entree = entreeCatalogue(construireInfo(projet, 3), construireRepliques(projet));
     const catalogue = construireCatalogue([entree], new Date("2026-09-27T21:00:00.123Z"));

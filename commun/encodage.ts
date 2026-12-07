@@ -73,12 +73,15 @@ export function pisteFabrication(choix: ChoixPiste, projet: Pick<Projet, "separa
     const i = projet.imports.find((x) => x.id === choix.import);
     return i ? { origine: "import", fichier: i.nom, empreinte: i.empreinte } : null;
   }
+  if (choix.origine === "original" || choix.origine === "silence") return { origine: choix.origine };
   return choix.piste;
 }
 
 /** Identité d'une piste choisie : deux séparations du même modèle ne sont pas le même fichier. */
 function identitePiste(choix: ChoixPiste | null, projet: Projet): unknown {
   if (!choix) return null;
+  // l'audio original dépend de la piste audio de la source (VF, VO…)
+  if (choix.origine === "original" || choix.origine === "silence") return { origine: choix.origine, piste_audio: projet.piste_audio };
   if (choix.origine === "separation") return { ...pisteFabrication(choix, projet), separation: choix.separation };
   if (choix.origine === "import") {
     const i = projet.imports.find((x) => x.id === choix.import);

@@ -117,7 +117,21 @@
     if (!choix) return "à choisir";
     if (choix.origine === "separation") return p.separations.find((s) => s.id === choix.separation)?.libelle ?? "?";
     if (choix.origine === "import") return `import « ${p.imports.find((i) => i.id === choix.import)?.nom ?? "?"} »`;
+    if (choix.origine === "original") return "son original de la vidéo";
+    if (choix.origine === "silence") return "silence";
     return "piste publiée";
+  }
+
+  // ---- extrait sans musique ni effets : pas de séparation, la voice est le son original ----
+  const sansBed = $derived(p.voice?.origine === "original");
+  const tacheMix = $derived(studio.derniereTache(p.id, "mix"));
+  function garderOriginal() {
+    void ouvert.modifier({ voice: { origine: "original" }, bed: { origine: "silence" } });
+  }
+  function revenirAuxSeparations() {
+    const s = p.separations.at(-1);
+    const choix = s ? ({ origine: "separation", separation: s.id } as const) : null;
+    void ouvert.modifier({ voice: choix, bed: choix });
   }
 
   // ---- retouche dans un autre logiciel ----
@@ -234,6 +248,25 @@
           </p>
         {:else}
           <p class="discret petit">Le volume est mesuré sur l'audio original de la plage à la première séparation.</p>
+        {/if}
+        {#if sansBed}
+          <p class="petit">
+            Pas de séparation : la voice est le son original de la vidéo, tel quel, et le bed est un silence. Pour un extrait
+            sans musique ni effets, où il n'y a rien à garder sous le doublage.
+          </p>
+          {#if tacheMix && (tacheMix.etat === "en_cours" || tacheMix.etat === "attente" || tacheMix.etat === "erreur")}
+            <BarreTache tache={tacheMix} />
+          {/if}
+          <div class="ligne">
+            <button class="petit" onclick={revenirAuxSeparations}>
+              {p.separations.length ? "Revenir aux pistes séparées" : "Annuler"}
+            </button>
+          </div>
+        {:else}
+          <div class="ligne">
+            <button class="petit" onclick={garderOriginal}>Garder le son original (pas de bed)</button>
+            <span class="discret petit">Vidéo sans musique ni effets : rien à séparer, le bed sera un silence.</span>
+          </div>
         {/if}
         {#if p.voice?.origine === "publie"}
           <p class="discret petit">Projet repris d'un extrait publié : relance une séparation ou importe une piste pour les changer.</p>

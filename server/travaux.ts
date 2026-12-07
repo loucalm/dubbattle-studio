@@ -270,6 +270,7 @@ function verifierChoix(p: Projet, choix: ChoixPiste | null): void {
 
 export async function appliquerModification(id: string, m: ModificationProjet): Promise<Projet> {
   let sourceAPreparer = false;
+  let mixAPreparer = false;
   const projet = await modifierProjet(id, (p) => {
     if (m.piste_audio !== undefined && m.piste_audio !== p.piste_audio) {
       if (!p.source.pistes_audio[m.piste_audio]) throw new ErreurHttp(400, "Piste audio inconnue.");
@@ -300,12 +301,15 @@ export async function appliquerModification(id: string, m: ModificationProjet): 
 
     if (m.voice !== undefined) {
       verifierChoix(p, m.voice);
+      if (m.voice?.origine === "silence") throw new ErreurHttp(400, "La voice ne peut pas être un silence.");
       p.voice = m.voice;
     }
     if (m.bed !== undefined) {
       verifierChoix(p, m.bed);
+      if (m.bed?.origine === "original") throw new ErreurHttp(400, "Le bed ne peut pas être l'audio original : il contient les voix.");
       p.bed = m.bed;
     }
+    if ((p.voice?.origine === "original" || p.bed?.origine === "silence") && !mixAJour(p)) mixAPreparer = true;
 
     if (m.personnages) {
       const ids = new Set<string>();
@@ -368,6 +372,7 @@ export async function appliquerModification(id: string, m: ModificationProjet): 
     }
   });
   if (sourceAPreparer) preparerSource(projet);
+  if (mixAPreparer && projet.source.chemin && existsSync(projet.source.chemin)) lancerMix(id);
   return projet;
 }
 
@@ -471,7 +476,19 @@ export function wavPiste(p: Projet, quoi: "voice" | "bed"): string | null {
     const chemin = chemins(p.id).importWav(choix.import);
     return existsSync(chemin) ? chemin : null;
   }
+  // l'audio original de la plage ; pour le silence, il ne donne que la durée (volume coupé à l'encodage)
+  if (choix?.origine === "original" || choix?.origine === "silence") {
+    return mixAJour(p) && existsSync(chemins(p.id).mix) ? chemins(p.id).mix : null;
+  }
   return null;
+}
+
+/** Choix « son original » : l'audio de la plage doit être extrait (et son volume mesuré). */
+function lancerMix(id: string): void {
+  if (tacheActive(id, "mix")) return;
+  lancerTache({ projet: id, type: "mix", libelle: "Audio original de la plage" }, async (ctx) => {
+    await preparerMix(id, ctx);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -534,7 +551,7 @@ export function lancerEncodage(id: string, recalerImagesCles: boolean): Tache {
         const wav = wavPiste(p, media);
         if (!wav) throw new Error(`Pas de WAV de travail pour la ${media} : relance une séparation (étape 3).`);
         const kbps = media === "voice" ? p.encodage.voice_kbps : p.encodage.bed_kbps;
-        await encoderPisteAudio(wav, media, p.gain_db!, kbps, duree, dest, suivi);
+        await encoderPisteAudio(wav, media, p.gain_db!, kbps, duree, dest, suivi, p[media]?.origine === "silence");
       }
       const { size } = await stat(dest);
       const empreinte = await empreinteFichier(dest);
@@ -578,6 +595,8 @@ export function sourcesLecture(p: Projet): SourcesLecture {
     const choix = p[quoi];
     if (wavPiste(p, quoi) && choix?.origine === "separation") lecture[quoi] = `${base}/${quoi}${v(choix.separation)}`;
     else if (wavPiste(p, quoi) && choix?.origine === "import") lecture[quoi] = `${base}/${quoi}${v(choix.import)}`;
+    else if (wavPiste(p, quoi) && choix?.origine === "original") lecture[quoi] = `${base}/${quoi}${v(`original-${p.mix!.decoupe.entree_ms}-${p.mix!.decoupe.sortie_ms}-${p.mix!.piste_audio}`)}`;
+    else if (choix?.origine === "silence") continue; // rien à écouter
     else if (p.sortie[quoi] && existsSync(p.sortie[quoi]!.fichier)) lecture[quoi] = `${base}/sortie-${quoi}${v(p.sortie[quoi]!.empreinte)}`;
   }
   return lecture;

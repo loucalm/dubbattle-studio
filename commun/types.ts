@@ -99,6 +99,10 @@ export interface Separation {
 export type ChoixPiste =
   | { origine: "separation"; separation: string }
   | { origine: "import"; import: string }
+  /** voice : l'audio original de la plage tel quel (extrait sans musique ni effets, pas besoin de séparer) */
+  | { origine: "original" }
+  /** bed : silence (avec une voice « original ») */
+  | { origine: "silence" }
   /** piste déjà publiée, reprise d'un fabrication.json sans les WAV de travail (fiche 7.6) */
   | { origine: "publie"; piste: PisteFabrication };
 
@@ -266,7 +270,9 @@ export interface RepliquesJson {
 
 export type PisteFabrication =
   | { origine: "separation"; moteur: string; modele: string }
-  | { origine: "import"; fichier: string; empreinte: string };
+  | { origine: "import"; fichier: string; empreinte: string }
+  | { origine: "original" }
+  | { origine: "silence" };
 
 export interface FabricationJson {
   source: {
@@ -309,6 +315,7 @@ export type TypeTache =
   | "empreinte"
   | "apercu"
   | "pics"
+  | "mix"
   | "separation"
   | "transcription"
   | "encodage"
