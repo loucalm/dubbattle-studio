@@ -329,6 +329,15 @@ export async function appliquerModification(id: string, m: ModificationProjet): 
         debut_ms: Math.round(r.debut_ms),
         fin_ms: Math.round(r.fin_ms),
         texte: r.texte,
+        ...(Array.isArray(r.mots)
+          ? {
+              mots: r.mots.map((m) => ({
+                debut_ms: Math.round(m.debut_ms),
+                fin_ms: Math.round(m.fin_ms),
+                ...(m.devine ? { devine: true } : {}),
+              })),
+            }
+          : {}),
       }));
       const max = Math.max(0, ...ids);
       p.prochain_id_replique = Math.max(p.prochain_id_replique, max + 1);

@@ -3,6 +3,7 @@
   // Propositions automatiques : détection de parole (VAD de la V2) et transcription Whisper.
   // Les modifications sont enregistrées toutes seules, peu après la dernière.
   import { onDestroy } from "svelte";
+  import BandeRythmo from "../composants/BandeRythmo.svelte";
   import BarreTache from "../composants/BarreTache.svelte";
   import ChampTemps from "../composants/ChampTemps.svelte";
   import EditeurRepliques from "../composants/EditeurRepliques.svelte";
@@ -24,6 +25,7 @@
     sontConsecutives,
     trierRepliques,
   } from "../../../commun/repliques.ts";
+  import { calerMots, decouperTexte, motsApresBornes, motsValides } from "../../../commun/mots.ts";
   import { formaterTemps } from "../../../commun/temps.ts";
   import { detecterParole } from "../../../commun/vad.ts";
   import type { Personnage, Replique, Transcription } from "../../../commun/types.ts";
@@ -175,6 +177,8 @@
   }
 
   // ---- sélection et édition ----
+  let transcription = $state<Transcription | null>(null);
+  let detection = $state<string | null>(null);
   let selection = $state<number | null>(null);
   let editeur = $state<EditeurRepliques | null>(null);
   const choisie = $derived(repliques.find((r) => r.id === selection) ?? null);
@@ -204,9 +208,50 @@
   function modifierReplique(id: number, changements: Partial<Replique>, immediat = false) {
     const r = repliques.find((x) => x.id === id);
     if (!r) return;
+    const avant = { debut_ms: r.debut_ms, fin_ms: r.fin_ms };
     Object.assign(r, changements);
+    if (r.mots) {
+      // les mots suivent : bornes déplacées ou étirées, texte dont le nombre de mots change (recalé)
+      if (r.debut_ms !== avant.debut_ms || r.fin_ms !== avant.fin_ms) r.mots = motsApresBornes(r.mots, avant, r);
+      if (changements.texte !== undefined && decouperTexte(r.texte).length !== r.mots.length) calerReplique(r);
+    }
     changer(immediat);
   }
+
+  // ---- temps des mots (bande rythmo, fiche 6.2 et 7.4) ----
+  const motsTranscrits = $derived(transcription?.segments.flatMap((s) => s.mots) ?? []);
+  /** Cale (ou recale) les mots d'une réplique sur la transcription ; sans transcription, au prorata des lettres. */
+  function calerReplique(r: Replique) {
+    const mots = calerMots(r.texte, r.debut_ms, r.fin_ms, motsTranscrits);
+    if (mots.length) r.mots = mots;
+    else delete r.mots;
+  }
+  function calerUne(id: number) {
+    const r = repliques.find((x) => x.id === id);
+    if (!r) return;
+    calerReplique(r);
+    changer(true);
+  }
+  /** Cale les mots des répliques qui n'en ont pas de valides (les corrections faites à la main sont gardées). */
+  function calerToutes() {
+    let n = 0;
+    for (const r of repliques) {
+      if (motsValides(r) || !r.texte.trim()) continue;
+      calerReplique(r);
+      n++;
+    }
+    changer(true);
+    detection = n
+      ? `Mots calés sur ${n} réplique(s)${transcription ? "" : " (sans transcription : au prorata des lettres)"}. Les mots devinés sont soulignés en rouge sous la forme d'onde.`
+      : "Toutes les répliques ont déjà leurs mots.";
+  }
+  const etatMots = (r: Replique) => {
+    if (!r.mots) return "pas calés";
+    if (!motsValides(r)) return "à recaler";
+    const devines = r.mots.filter((m) => m.devine).length;
+    return `${r.mots.length} mot(s) calé(s)${devines ? `, ${devines} deviné(s)` : ""}`;
+  };
+  const sansMots = $derived(repliques.filter((r) => r.texte.trim() && !motsValides(r)).length);
 
   function nouvelleReplique(debut: number, fin: number, texte = "", personnage?: string) {
     const r: Replique = {
@@ -310,7 +355,6 @@
   const nombreRepliques = (id: string) => repliques.filter((r) => r.personnage === id).length;
 
   // ---- propositions automatiques ----
-  let detection = $state<string | null>(null);
   function detecter() {
     if (!tamponVoice) return;
     const canaux = Array.from({ length: tamponVoice.numberOfChannels }, (_, c) => tamponVoice!.getChannelData(c));
@@ -326,7 +370,6 @@
     detection = `${segments.length} passage(s) de parole détecté(s), ${ajoutees} réplique(s) ajoutée(s) là où il n'y en avait pas.`;
   }
 
-  let transcription = $state<Transcription | null>(null);
   $effect(() => {
     if (p.transcription) void api.transcription(p.id).then((t) => (transcription = t)).catch(() => (transcription = null));
   });
@@ -430,6 +473,7 @@
       {:else}
         <div class="sans-video discret petit">{d.lecture.raison_video}</div>
       {/if}
+      <BandeRythmo {repliques} {personnages} {position} personnage={choisie?.personnage ?? null} />
     </div>
 
     <section class="panneau pile detail">
@@ -479,6 +523,19 @@
             Whisper propose : « {motsDe(choisie.debut_ms, choisie.fin_ms)} »
           </button>
         {/if}
+        <div class="ligne mots">
+          <span class="petit">Mots (bande rythmo) :</span>
+          <span class="petit" class:attention={!motsValides(choisie)} class:discret={motsValides(choisie)}>{etatMots(choisie)}</span>
+          <span class="espaceur"></span>
+          <button
+            class="petit"
+            onclick={() => calerUne(choisie.id)}
+            disabled={!choisie.texte.trim()}
+            title={choisie.mots ? "Relance le calage automatique : les corrections à la main de cette réplique sont perdues" : "Cale les mots sur la transcription"}
+          >
+            {choisie.mots ? "Recaler la réplique" : "Caler les mots"}
+          </button>
+        </div>
         {#if cibles.length >= 2}
           <div class="ligne">
             <span class="petit">{cibles.length} répliques sélectionnées</span>
@@ -595,6 +652,14 @@
         <button class="petit" onclick={remplirTextes}>Remplir les textes vides</button>
       {/if}
     {/if}
+    <button
+      class="petit"
+      onclick={calerToutes}
+      disabled={!sansMots}
+      title="Temps des mots pour la bande rythmo, sur les répliques qui n'en ont pas (les corrections à la main sont gardées)"
+    >
+      Caler les mots{sansMots ? ` (${sansMots})` : ""}
+    </button>
   </div>
   {#if transcriptionEnCours && tacheTranscription}<BarreTache tache={tacheTranscription} />{/if}
   {#if tacheTranscription?.etat === "erreur"}<BarreTache tache={tacheTranscription} />{/if}
@@ -617,13 +682,23 @@
     onfin={() => changer(true)}
     oncreate={(debut, fin) => selectionner(nouvelleReplique(debut, fin).id)}
     onseek={(ms, glisse) => deplacerTete(ms, glisse)}
+    onmots={(id, mots) => {
+      const r = repliques.find((x) => x.id === id);
+      if (r) r.mots = mots;
+      sale = true;
+    }}
+    onjouer={(debut, fin) => {
+      lecteur.jouer(debut, fin);
+      enLecture = true;
+    }}
   />
   <p class="discret petit">
     <kbd>Espace</kbd> lecture · <kbd>←</kbd> <kbd>→</kbd> image par image (<kbd>Maj</kbd> : 1 s) · <kbd>Entrée</kbd> écouter la réplique ·
     <kbd>↑</kbd> <kbd>↓</kbd> réplique précédente / suivante ·
     <kbd>1</kbd>…<kbd>9</kbd> personnage · <kbd>F</kbd> fusionner avec la suivante (<kbd>Maj</kbd> : la précédente ; plusieurs
     sélectionnées : toutes) · <kbd>C</kbd> couper en deux à la tête de lecture · <kbd>Ctrl</kbd> ou <kbd>Maj</kbd> + clic : sélection
-    multiple · clic droit : actions · <kbd>Suppr</kbd> supprimer · <kbd>Ctrl</kbd> + molette : zoom
+    multiple · clic droit : actions · <kbd>Suppr</kbd> supprimer · <kbd>Ctrl</kbd> + molette : zoom · mots (sous la forme d'onde) :
+    glisser une frontière, un bord ou un mot, clic pour l'écouter
   </p>
 
   <table class="liste">
@@ -742,6 +817,15 @@
   }
   .detail {
     gap: 10px;
+  }
+  .video {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ligne.mots {
+    border-top: 1px solid var(--bordure);
+    padding-top: 8px;
   }
   .espace-haut {
     margin-top: 6px;

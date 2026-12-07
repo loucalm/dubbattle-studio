@@ -142,6 +142,16 @@ export interface Replique {
   debut_ms: number;
   fin_ms: number;
   texte: string;
+  /** temps de chaque mot du texte, pour la bande rythmo (voir commun/mots.ts) ; absent tant qu'ils ne sont pas calés */
+  mots?: MotReplique[];
+}
+
+/** Temps d'un mot d'une réplique, en ms depuis le début de l'extrait. */
+export interface MotReplique {
+  debut_ms: number;
+  fin_ms: number;
+  /** Studio seulement (pas publié) : placé au jugé par le calage automatique, à vérifier */
+  devine?: boolean;
 }
 
 export interface Infos {

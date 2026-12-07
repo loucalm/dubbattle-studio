@@ -31,6 +31,24 @@ describe("fichiers publiés", async () => {
     expect(repliques.repliques.map((r) => r.id)).toEqual([1, 2]);
   });
 
+  it("repliques.json publie les temps des mots valides, sans la marque « deviné »", () => {
+    const avecMots = exempleProjet();
+    avecMots.repliques[1].mots = [
+      { debut_ms: 3200, fin_ms: 4100, devine: true },
+      { debut_ms: 4100, fin_ms: 4600 },
+      { debut_ms: 4600, fin_ms: 6800 },
+    ];
+    avecMots.repliques[0].mots = [{ debut_ms: 8000, fin_ms: 9000 }]; // texte de deux mots : pas publié
+    const repliques = construireRepliques(avecMots);
+    expect(valider("repliques", repliques)).toEqual([]);
+    expect(repliques.repliques[0].mots).toEqual([
+      { debut_ms: 3200, fin_ms: 4100 },
+      { debut_ms: 4100, fin_ms: 4600 },
+      { debut_ms: 4600, fin_ms: 6800 },
+    ]);
+    expect(repliques.repliques[1].mots).toBeUndefined();
+  });
+
   it("fabrication.json respecte le schéma", () => {
     const fabrication = construireFabrication(projet);
     expect(fabrication).not.toBeNull();

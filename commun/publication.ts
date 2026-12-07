@@ -1,6 +1,7 @@
 // Construction des fichiers publiés à partir d'un projet (formats : ../extraits/schema).
 
 import { ipsCible, pisteFabrication } from "./encodage.ts";
+import { motsPublies } from "./mots.ts";
 import { trierRepliques } from "./repliques.ts";
 import {
   FICHIERS_MEDIAS,
@@ -47,13 +48,17 @@ export function construireInfo(projet: Projet, version_medias: number): InfoJson
 export function construireRepliques(projet: Projet): RepliquesJson {
   return {
     extrait_id: projet.id,
-    repliques: trierRepliques(projet.repliques).map((r) => ({
-      id: r.id,
-      personnage: r.personnage,
-      debut_ms: Math.round(r.debut_ms),
-      fin_ms: Math.round(r.fin_ms),
-      texte: r.texte.trim(),
-    })),
+    repliques: trierRepliques(projet.repliques).map((r) => {
+      const mots = motsPublies({ ...r, texte: r.texte.trim() });
+      return {
+        id: r.id,
+        personnage: r.personnage,
+        debut_ms: Math.round(r.debut_ms),
+        fin_ms: Math.round(r.fin_ms),
+        texte: r.texte.trim(),
+        ...(mots ? { mots } : {}),
+      };
+    }),
   };
 }
 

@@ -1,3 +1,4 @@
+import { decouperTexte, motsValides } from "./mots.ts";
 import type { Decoupe, Personnage, Replique } from "./types.ts";
 
 /** En dessous, une réplique est signalée comme trop courte pour être doublée confortablement. */
@@ -9,7 +10,8 @@ export type TypeProbleme =
   | "sans_personnage"
   | "sans_texte"
   | "trop_courte"
-  | "chevauchement";
+  | "chevauchement"
+  | "mots";
 
 export interface ProblemeReplique {
   replique: number;
@@ -38,6 +40,7 @@ export function decalerRepliques(
   const hors_plage: number[] = [];
   const decalees = repliques.map((r) => {
     const d = { ...r, debut_ms: r.debut_ms + decalage, fin_ms: r.fin_ms + decalage };
+    if (r.mots) d.mots = r.mots.map((m) => ({ ...m, debut_ms: m.debut_ms + decalage, fin_ms: m.fin_ms + decalage }));
     if (d.debut_ms < 0 || d.fin_ms > duree) hors_plage.push(r.id);
     return d;
   });
@@ -62,6 +65,9 @@ export function problemesRepliques(
     }
     if (!ids.has(r.personnage)) ajouter(r.id, "sans_personnage", true, "Aucun personnage attribué.");
     if (!r.texte.trim()) ajouter(r.id, "sans_texte", true, "Texte vide.");
+    if (r.mots && !motsValides(r)) {
+      ajouter(r.id, "mots", false, "Temps des mots à recaler : ils ne correspondent plus au texte ou aux bornes.");
+    }
   }
 
   const triees = trierRepliques(repliques);
@@ -125,6 +131,10 @@ export function fusionnerPlusieurs(
       .filter(Boolean)
       .join(" "),
   };
+  if (choisies.every((r) => motsValides(r))) {
+    fusion.mots = choisies.flatMap((r) => r.mots!.map((m) => ({ ...m })));
+    if (!motsValides(fusion)) delete fusion.mots;
+  } else delete fusion.mots;
   const retirees = choisies.filter((r) => r.id !== garder).map((r) => r.id);
   return {
     repliques: repliques.filter((r) => !retirees.includes(r.id)).map((r) => (r.id === garder ? fusion : r)),
@@ -151,6 +161,17 @@ export function couperReplique(
   const r = repliques.find((x) => x.id === id);
   const t = Math.round(instant_ms);
   if (!r || t < r.debut_ms + MARGE_COUPE_MS || t > r.fin_ms - MARGE_COUPE_MS) return null;
+  if (motsValides(r)) {
+    // les mots calés décident du partage : ceux dont le milieu est avant la coupe vont dans la première partie
+    const textes = decouperTexte(r.texte);
+    const k = r.mots!.filter((m) => (m.debut_ms + m.fin_ms) / 2 < t).length;
+    const avant = r.mots!.slice(0, k).map((m) => ({ ...m, fin_ms: Math.min(m.fin_ms, t) }));
+    const apres = r.mots!.slice(k).map((m) => ({ ...m, debut_ms: Math.max(m.debut_ms, t) }));
+    const premiere: Replique = { ...r, fin_ms: t, texte: textes.slice(0, k).join(" "), mots: avant };
+    const nouvelle: Replique = { ...r, id: nouvelId, debut_ms: t, texte: textes.slice(k).join(" "), mots: apres };
+    for (const x of [premiere, nouvelle]) if (!motsValides(x)) delete x.mots;
+    return { repliques: [...repliques.map((x) => (x.id === id ? premiere : x)), nouvelle], nouvelle };
+  }
   const morceaux = r.texte.trim().split(/\s+/).filter(Boolean);
   const milieu = (m: { debut_ms: number; fin_ms: number }) => (m.debut_ms + m.fin_ms) / 2;
   const dedans = mots.filter((m) => milieu(m) >= r.debut_ms && milieu(m) <= r.fin_ms);
@@ -160,6 +181,8 @@ export function couperReplique(
   const k = Math.round(part * morceaux.length);
   const premiere: Replique = { ...r, fin_ms: t, texte: morceaux.slice(0, k).join(" ") };
   const nouvelle: Replique = { ...r, id: nouvelId, debut_ms: t, texte: morceaux.slice(k).join(" ") };
+  delete premiere.mots;
+  delete nouvelle.mots;
   return { repliques: [...repliques.map((x) => (x.id === id ? premiere : x)), nouvelle], nouvelle };
 }
 

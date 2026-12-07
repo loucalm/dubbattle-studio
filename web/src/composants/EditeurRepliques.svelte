@@ -3,10 +3,13 @@
   // Glisser sur une zone vide : nouvelle réplique · glisser un bord : l'étirer · glisser le corps :
   // la déplacer · clic : la sélectionner (Ctrl ou Maj + clic : l'ajouter à la sélection) · clic droit :
   // menu d'actions · clic sur la règle : se placer. Ctrl + molette : zoom.
+  // Sous la forme d'onde, les mots de la réplique choisie (bande rythmo) : glisser la frontière entre deux mots,
+  // un bord, ou un mot entier ; clic sur un mot : l'écouter.
   import { onMount } from "svelte";
   import { picsTampon } from "../lib/outils.ts";
   import { couleurPersonnage } from "../../../commun/couleurs.ts";
-  import type { Personnage, Replique } from "../../../commun/types.ts";
+  import { decouperTexte, DUREE_MIN_MOT_MS, motsValides } from "../../../commun/mots.ts";
+  import type { MotReplique, Personnage, Replique } from "../../../commun/types.ts";
 
   let {
     tampon,
@@ -24,6 +27,8 @@
     onfin,
     oncreate,
     onseek,
+    onmots,
+    onjouer,
   }: {
     tampon: AudioBuffer | null;
     dureeMs: number;
@@ -46,9 +51,15 @@
     oncreate: (debut: number, fin: number) => void;
     /** glisse : la tête de lecture est en train d'être déplacée à la souris */
     onseek: (ms: number, glisse?: boolean) => void;
+    /** les temps des mots de la réplique ont été glissés à la main */
+    onmots?: (id: number, mots: MotReplique[]) => void;
+    /** clic sur un mot : l'écouter */
+    onjouer?: (debut: number, fin: number) => void;
   } = $props();
 
-  const HAUTEUR = 190;
+  const HAUTEUR_ONDE = 190;
+  const LIGNE_MOTS = 38;
+  const HAUTEUR = HAUTEUR_ONDE + LIGNE_MOTS;
   const REGLE = 22;
   const MIN_MS = 120;
   const POIGNEE_PX = 7;
@@ -90,6 +101,14 @@
     return { parId: resultat, nombre: Math.max(1, fins.length) };
   });
 
+  /** La réplique dont on montre les mots : la réplique choisie, seule. */
+  const motsChoisie = $derived.by(() => {
+    if (selection === null || selectionnees.length > 1) return null;
+    const r = repliques.find((x) => x.id === selection);
+    if (!r) return null;
+    return { r, textes: decouperTexte(r.texte), valides: motsValides(r) };
+  });
+
   const pics = $derived(tampon ? picsTampon(tampon, Math.min(8000, Math.max(400, Math.round(largeur / 2)))) : null);
 
   function dessiner() {
@@ -123,8 +142,8 @@
 
     // forme d'onde de la voice
     if (pics) {
-      const milieu = REGLE + (HAUTEUR - REGLE) / 2;
-      const amplitude = (HAUTEUR - REGLE) / 2 - 6;
+      const milieu = REGLE + (HAUTEUR_ONDE - REGLE) / 2;
+      const amplitude = (HAUTEUR_ONDE - REGLE) / 2 - 6;
       const l = largeur / pics.length;
       ctx.fillStyle = "#6f685c";
       for (let i = 0; i < pics.length; i++) {
@@ -134,7 +153,7 @@
     }
 
     // répliques
-    const hauteurCouloir = (HAUTEUR - REGLE) / couloirs.nombre;
+    const hauteurCouloir = (HAUTEUR_ONDE - REGLE) / couloirs.nombre;
     for (const r of repliques) {
       if (r.fin_ms <= 0 || r.debut_ms >= dureeMs) continue;
       const c = couloirs.parId.get(r.id) ?? 0;
@@ -179,8 +198,10 @@
       const a = versX(Math.min(provisoire.debut, provisoire.fin));
       const b = versX(Math.max(provisoire.debut, provisoire.fin));
       ctx.fillStyle = "rgba(212, 173, 90, 0.3)";
-      ctx.fillRect(a, REGLE, Math.max(1, b - a), HAUTEUR - REGLE);
+      ctx.fillRect(a, REGLE, Math.max(1, b - a), HAUTEUR_ONDE - REGLE);
     }
+
+    dessinerMots(ctx);
 
     // tête de lecture, avec sa poignée dans la règle (on peut l'attraper)
     const xp = Math.round(versX(position)) + 0.5;
@@ -200,8 +221,66 @@
     ctx.fill();
   }
 
+  function dessinerMots(ctx: CanvasRenderingContext2D) {
+    const y0 = HAUTEUR_ONDE;
+    ctx.fillStyle = "#151311";
+    ctx.fillRect(0, y0, largeur, LIGNE_MOTS);
+    ctx.fillStyle = "#2a2723";
+    ctx.fillRect(0, y0, largeur, 1);
+    const m = motsChoisie;
+    const vue = defilement ? { a: defilement.scrollLeft, l: defilement.clientWidth } : { a: 0, l: largeur };
+    const consigne = (texte: string, x: number) => {
+      ctx.fillStyle = "#8a8378";
+      ctx.font = "italic 12px Segoe UI, system-ui, sans-serif";
+      ctx.textBaseline = "middle";
+      ctx.fillText(texte, x, y0 + LIGNE_MOTS / 2);
+    };
+    if (!m) {
+      consigne("Mots : choisis une réplique pour voir et caler ses mots (bande rythmo).", vue.a + 10);
+      return;
+    }
+    const x0r = versX(m.r.debut_ms);
+    if (!m.r.mots?.length) {
+      consigne("Mots pas encore calés : « Caler les mots » dans le panneau.", Math.max(vue.a + 10, x0r + 4));
+      return;
+    }
+    const teinte = couleur(m.r.personnage);
+    ctx.textBaseline = "middle";
+    m.r.mots.forEach((mot, i) => {
+      const a = versX(mot.debut_ms);
+      const b = versX(mot.fin_ms);
+      const w = Math.max(1, b - a);
+      const actif = position >= mot.debut_ms && position < mot.fin_ms;
+      ctx.fillStyle = teinte;
+      ctx.globalAlpha = actif ? 0.55 : 0.26;
+      ctx.fillRect(a, y0 + 5, w, LIGNE_MOTS - 10);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = m.valides ? teinte : "#d9665b";
+      ctx.strokeRect(a + 0.5, y0 + 5.5, w - 1, LIGNE_MOTS - 11);
+      if (mot.devine) {
+        ctx.strokeStyle = "#e9635f";
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(a + 2, y0 + LIGNE_MOTS - 3.5);
+        ctx.lineTo(b - 2, y0 + LIGNE_MOTS - 3.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (w > 8) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(a + 2, y0, w - 4, LIGNE_MOTS);
+        ctx.clip();
+        ctx.fillStyle = "#efeae0";
+        ctx.font = "600 12px Segoe UI, system-ui, sans-serif";
+        ctx.fillText(m.textes[i] ?? "?", a + 4, y0 + LIGNE_MOTS / 2);
+        ctx.restore();
+      }
+    });
+  }
+
   $effect(() => {
-    void [pics, largeur, repliques, personnages, selection, selectionnees, position, provisoire, couloirs];
+    void [motsChoisie, pics, largeur, repliques, personnages, selection, selectionnees, position, provisoire, couloirs];
     dessiner();
   });
 
@@ -254,17 +333,73 @@
   }
 
   // ---- souris ----
-  type Mode = "rien" | "tete" | "deplacer" | "gauche" | "droite" | "creer";
-  let glisse = { mode: "rien" as Mode, id: null as number | null, prise: 0, depart: 0, x0: 0, bouge: false };
+  type Mode = "rien" | "tete" | "deplacer" | "gauche" | "droite" | "creer" | "frontiere" | "motGauche" | "motDroite" | "mot";
+  const MODES_MOTS: Mode[] = ["frontiere", "motGauche", "motDroite", "mot"];
+  let glisse = { mode: "rien" as Mode, id: null as number | null, mot: -1, prise: 0, depart: 0, x0: 0, bouge: false };
+
+  /** Dans la ligne des mots : frontière entre deux mots collés, bord d'un mot, ou mot entier. */
+  function toucherMot(t: number, tolerance: number): { mode: Mode; id: number | null; mot: number } {
+    const rien = { mode: "rien" as Mode, id: null, mot: -1 };
+    const m = motsChoisie;
+    if (!m?.r.mots?.length) return rien;
+    const mots = m.r.mots;
+    let meilleur: { mode: Mode; mot: number; distance: number } | null = null;
+    const proposer = (mode: Mode, mot: number, distance: number) => {
+      if (distance <= tolerance && (!meilleur || distance < meilleur.distance)) meilleur = { mode, mot, distance };
+    };
+    mots.forEach((mot, i) => {
+      const colle = i > 0 && Math.abs(mots[i - 1].fin_ms - mot.debut_ms) <= 2;
+      proposer(colle ? "frontiere" : "motGauche", i, Math.abs(t - mot.debut_ms));
+      if (!(i < mots.length - 1 && Math.abs(mots[i + 1].debut_ms - mot.fin_ms) <= 2)) proposer("motDroite", i, Math.abs(t - mot.fin_ms));
+    });
+    // (TypeScript ne voit pas l'affectation faite dans `proposer`)
+    const trouve = meilleur as { mode: Mode; mot: number } | null;
+    if (trouve) return { mode: trouve.mode, id: m.r.id, mot: trouve.mot };
+    const i = mots.findIndex((mot) => t > mot.debut_ms && t < mot.fin_ms);
+    return i >= 0 ? { mode: "mot", id: m.r.id, mot: i } : rien;
+  }
+
+  /** Nouveaux temps des mots pendant un glisser dans la ligne des mots. */
+  function glisserMot(t: number) {
+    const m = motsChoisie;
+    if (!m?.r.mots) return;
+    const mots = m.r.mots.map((x) => ({ ...x }));
+    const i = glisse.mot;
+    const cur = mots[i];
+    if (!cur) return;
+    const avant = i > 0 ? mots[i - 1].fin_ms : m.r.debut_ms;
+    const apres = i < mots.length - 1 ? mots[i + 1].debut_ms : m.r.fin_ms;
+    const MIN = DUREE_MIN_MOT_MS;
+    t = Math.round(t);
+    if (glisse.mode === "frontiere") {
+      const prec = mots[i - 1];
+      const v = borner(t, prec.debut_ms + MIN, cur.fin_ms - MIN);
+      prec.fin_ms = v;
+      cur.debut_ms = v;
+      delete prec.devine;
+    } else if (glisse.mode === "motGauche") cur.debut_ms = borner(t, avant, cur.fin_ms - MIN);
+    else if (glisse.mode === "motDroite") cur.fin_ms = borner(t, cur.debut_ms + MIN, apres);
+    else {
+      const duree = cur.fin_ms - cur.debut_ms;
+      cur.debut_ms = Math.round(borner(t - glisse.prise, avant, apres - duree));
+      cur.fin_ms = cur.debut_ms + duree;
+    }
+    delete cur.devine;
+    onmots?.(m.r.id, mots);
+  }
 
   const tempsA = (clientX: number) => borner((clientX - canvas.getBoundingClientRect().left) / pxParMs, 0, dureeMs);
 
-  function toucher(clientX: number, clientY: number): { mode: Mode; id: number | null } {
+  function toucher(clientX: number, clientY: number): { mode: Mode; id: number | null; mot?: number } {
     const y = clientY - canvas.getBoundingClientRect().top;
     // la règle sert à déplacer la tête de lecture
     if (y < REGLE) return { mode: "tete", id: null };
     const t = tempsA(clientX);
     const tolerance = POIGNEE_PX / pxParMs;
+    if (y >= HAUTEUR_ONDE) {
+      const c = toucherMot(t, tolerance);
+      return { mode: c.mode, id: c.id, mot: c.mot };
+    }
     let bord: { id: number; mode: Mode; distance: number } | null = null;
     for (const r of repliques) {
       const g = Math.abs(t - r.debut_ms);
@@ -296,12 +431,18 @@
     const t = tempsA(e.clientX);
     survolee = null;
     if (cible.mode === "tete") {
-      glisse = { mode: "tete", id: null, prise: 0, depart: t, x0: e.clientX, bouge: false };
+      glisse = { mode: "tete", id: null, mot: -1, prise: 0, depart: t, x0: e.clientX, bouge: false };
       onseek(t, true);
       return;
     }
+    if (cible.mode === "rien") return;
+    if (MODES_MOTS.includes(cible.mode)) {
+      const mot = motsChoisie?.r.mots?.[cible.mot ?? -1];
+      glisse = { mode: cible.mode, id: cible.id, mot: cible.mot ?? -1, prise: mot ? t - mot.debut_ms : 0, depart: t, x0: e.clientX, bouge: false };
+      return;
+    }
     const r = cible.id !== null ? repliques.find((x) => x.id === cible.id) : undefined;
-    glisse = { mode: cible.mode, id: cible.id, prise: r ? t - r.debut_ms : 0, depart: t, x0: e.clientX, bouge: false };
+    glisse = { mode: cible.mode, id: cible.id, mot: -1, prise: r ? t - r.debut_ms : 0, depart: t, x0: e.clientX, bouge: false };
     if (cible.mode === "creer") provisoire = { debut: t, fin: t };
   }
 
@@ -309,9 +450,13 @@
     if (glisse.mode === "rien") {
       const c = toucher(e.clientX, e.clientY);
       canvas.style.cursor =
-        c.mode === "gauche" || c.mode === "droite" || c.mode === "tete" ? "ew-resize" : c.mode === "deplacer" ? "grab" : "default";
+        c.mode === "gauche" || c.mode === "droite" || c.mode === "tete" || c.mode === "frontiere" || c.mode === "motGauche" || c.mode === "motDroite"
+          ? "ew-resize"
+          : c.mode === "deplacer" || c.mode === "mot"
+            ? "grab"
+            : "default";
       const cadre = enveloppe!.getBoundingClientRect();
-      survolee = survol && c.id !== null ? { id: c.id, x: e.clientX - cadre.left, y: e.clientY - cadre.top } : null;
+      survolee = survol && c.id !== null && !MODES_MOTS.includes(c.mode) ? { id: c.id, x: e.clientX - cadre.left, y: e.clientY - cadre.top } : null;
       return;
     }
     survolee = null;
@@ -324,6 +469,10 @@
     const t = tempsA(e.clientX);
     if (glisse.mode === "creer") {
       provisoire = { debut: glisse.depart, fin: t };
+      return;
+    }
+    if (MODES_MOTS.includes(glisse.mode)) {
+      glisserMot(t);
       return;
     }
     const r = repliques.find((x) => x.id === glisse.id);
@@ -343,6 +492,12 @@
     glisse = { ...glisse, mode: "rien", id: null };
     if (g.mode === "tete") {
       onseek(tempsA(e.clientX), false);
+    } else if (MODES_MOTS.includes(g.mode)) {
+      if (g.bouge) onfin();
+      else {
+        const mot = motsChoisie?.r.mots?.[g.mot];
+        if (mot) onjouer?.(mot.debut_ms, mot.fin_ms);
+      }
     } else if (g.mode === "creer") {
       const prov = provisoire;
       provisoire = null;
