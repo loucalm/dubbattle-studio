@@ -111,7 +111,7 @@ describe("répliques", () => {
     expect(fusionnerRepliques(avec3, 1, "precedente")).toBeNull();
   });
 
-  it("fusionne plusieurs répliques seulement si elles se suivent", () => {
+  it("fusionne plusieurs répliques, qu'elles se suivent ou non", () => {
     const quatre = [
       ...repliques,
       { id: 3, personnage: "jack", debut_ms: 4000, fin_ms: 5000, texte: "c" },
@@ -119,10 +119,32 @@ describe("répliques", () => {
     ];
     expect(sontConsecutives(quatre, [3, 1, 4])).toBe(true);
     expect(sontConsecutives(quatre, [1, 4])).toBe(false);
-    expect(fusionnerPlusieurs(quatre, [1, 4], 1)).toBeNull();
+    expect(fusionnerPlusieurs(quatre, [1], 1)).toBeNull();
     const res = fusionnerPlusieurs(quatre, [4, 3, 1], 4)!;
     expect(res.retirees.sort()).toEqual([1, 3]);
     expect(res.repliques).toEqual([repliques[1], { id: 4, personnage: "cal", debut_ms: 1000, fin_ms: 7000, texte: "a c d" }]);
+    // Pas voisines : la réplique 3, entre elles, reste (et chevauche la réplique fusionnée)
+    const ecartees = fusionnerPlusieurs(quatre, [4, 1], 1)!;
+    expect(ecartees.retirees).toEqual([4]);
+    expect(ecartees.repliques.map((r) => r.id).sort()).toEqual([1, 2, 3]);
+    expect(ecartees.repliques.find((r) => r.id === 1)).toEqual({ id: 1, personnage: "jack", debut_ms: 1000, fin_ms: 7000, texte: "a d" });
+  });
+
+  it("garde les temps des mots quand on fusionne deux répliques éloignées", () => {
+    const avecMots = [
+      { id: 1, personnage: "jack", debut_ms: 1000, fin_ms: 2000, texte: "Allo ?", mots: [{ debut_ms: 1100, fin_ms: 1800 }] },
+      { id: 2, personnage: "tom", debut_ms: 2200, fin_ms: 3000, texte: "Oui, ça va ?", mots: [{ debut_ms: 2200, fin_ms: 2500 }, { debut_ms: 2500, fin_ms: 2900 }, { debut_ms: 2900, fin_ms: 3000 }] },
+      { id: 3, personnage: "jack", debut_ms: 3200, fin_ms: 4000, texte: "Oui et toi ?", mots: [{ debut_ms: 3200, fin_ms: 3400 }, { debut_ms: 3400, fin_ms: 3600 }, { debut_ms: 3600, fin_ms: 3900 }] },
+    ];
+    const res = fusionnerPlusieurs(avecMots, [1, 3], 1)!;
+    const jack = res.repliques.find((r) => r.id === 1)!;
+    expect(jack.texte).toBe("Allo ? Oui et toi ?");
+    expect(jack.mots).toEqual([
+      { debut_ms: 1100, fin_ms: 1800 },
+      { debut_ms: 3200, fin_ms: 3400 },
+      { debut_ms: 3400, fin_ms: 3600 },
+      { debut_ms: 3600, fin_ms: 3900 },
+    ]);
   });
 
   it("coupe une réplique en deux, le texte d'après les mots de la transcription ou le temps", () => {

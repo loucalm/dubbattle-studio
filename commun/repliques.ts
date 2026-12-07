@@ -110,16 +110,17 @@ export function sontConsecutives(repliques: Replique[], ids: number[]): boolean 
 }
 
 /**
- * Fusionne plusieurs répliques consécutives en une : bornes réunies, textes bout à bout dans l'ordre du temps.
+ * Fusionne plusieurs répliques en une : bornes réunies, textes bout à bout dans l'ordre du temps.
  * Le résultat garde l'id et le personnage de `garder` ; les autres disparaissent (ids jamais réutilisés).
- * Null si elles ne se suivent pas (une autre réplique se retrouverait dedans) ou s'il y en a moins de deux.
+ * Elles n'ont pas besoin de se suivre : les répliques qui sont entre elles restent, et chevauchent alors la
+ * réplique fusionnée (en attendant les trous, fiche 6.2). Null s'il y en a moins de deux.
  */
 export function fusionnerPlusieurs(
   repliques: Replique[],
   ids: number[],
   garder: number,
 ): { repliques: Replique[]; retirees: number[] } | null {
-  if (new Set(ids).size < 2 || !ids.includes(garder) || !sontConsecutives(repliques, ids)) return null;
+  if (new Set(ids).size < 2 || !ids.includes(garder)) return null;
   const choisies = trierRepliques(repliques.filter((r) => ids.includes(r.id)));
   const base = choisies.find((r) => r.id === garder)!;
   const fusion: Replique = {

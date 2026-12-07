@@ -303,15 +303,21 @@
     return i < 0 ? undefined : triees[sens === "suivante" ? i + 1 : i - 1];
   };
 
-  /** Fusionne toutes les répliques sélectionnées (elles doivent se suivre) ; garde la réplique choisie. */
-  const fusionPossible = $derived(cibles.length >= 2 && sontConsecutives(repliques, cibles));
+  /**
+   * Fusionne toutes les répliques sélectionnées, même si d'autres sont entre elles (celles-ci restent et chevauchent
+   * la réplique fusionnée) ; garde la réplique choisie.
+   */
+  const fusionPossible = $derived(cibles.length >= 2);
+  const fusionAvecAutres = $derived(cibles.length >= 2 && !sontConsecutives(repliques, cibles));
   function fusionnerSelection() {
     const garder = selection !== null && cibles.includes(selection) ? selection : cibles[0];
+    const avecAutres = fusionAvecAutres;
     const resultat = fusionnerPlusieurs(repliques, cibles, garder);
     if (!resultat) return;
     repliques = resultat.repliques;
     selectionner(garder);
     changer(true);
+    if (avecAutres) ouvert.notifier("Fusionnées : les répliques qui étaient entre elles restent, par-dessus (Ctrl + Z pour annuler)", "ok");
   }
 
   /** Coupe une réplique en deux à un instant (par défaut : la tête de lecture si elle est dedans, sinon le milieu). */
@@ -551,7 +557,7 @@
               class="petit"
               onclick={fusionnerSelection}
               disabled={!fusionPossible}
-              title={fusionPossible ? "" : "Elles doivent se suivre, sans autre réplique entre elles"}
+              title={fusionAvecAutres ? "D'autres répliques sont entre elles : elles resteront, par-dessus la réplique fusionnée" : ""}
             >
               Fusionner la sélection <kbd>F</kbd>
             </button>
