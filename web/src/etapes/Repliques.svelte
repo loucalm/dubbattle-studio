@@ -698,7 +698,7 @@
     <kbd>1</kbd>…<kbd>9</kbd> personnage · <kbd>F</kbd> fusionner avec la suivante (<kbd>Maj</kbd> : la précédente ; plusieurs
     sélectionnées : toutes) · <kbd>C</kbd> couper en deux à la tête de lecture · <kbd>Ctrl</kbd> ou <kbd>Maj</kbd> + clic : sélection
     multiple · clic droit : actions · <kbd>Suppr</kbd> supprimer · <kbd>Ctrl</kbd> + molette : zoom · mots (sous la forme d'onde) :
-    glisser une frontière, un bord ou un mot, clic pour l'écouter
+    glisser une frontière, un bord ou un mot (<kbd>Alt</kbd> + frontière : séparer deux mots collés), clic pour l'écouter
   </p>
 
   <table class="liste">

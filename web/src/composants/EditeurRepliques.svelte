@@ -4,7 +4,7 @@
   // la déplacer · clic : la sélectionner (Ctrl ou Maj + clic : l'ajouter à la sélection) · clic droit :
   // menu d'actions · clic sur la règle : se placer. Ctrl + molette : zoom.
   // Sous la forme d'onde, les mots de la réplique choisie (bande rythmo) : glisser la frontière entre deux mots,
-  // un bord, ou un mot entier ; clic sur un mot : l'écouter.
+  // un bord, ou un mot entier (Alt + frontière : séparer deux mots collés) ; clic sur un mot : l'écouter.
   import { onMount } from "svelte";
   import { picsTampon } from "../lib/outils.ts";
   import { couleurPersonnage } from "../../../commun/couleurs.ts";
@@ -333,8 +333,8 @@
   }
 
   // ---- souris ----
-  type Mode = "rien" | "tete" | "deplacer" | "gauche" | "droite" | "creer" | "frontiere" | "motGauche" | "motDroite" | "mot";
-  const MODES_MOTS: Mode[] = ["frontiere", "motGauche", "motDroite", "mot"];
+  type Mode = "rien" | "tete" | "deplacer" | "gauche" | "droite" | "creer" | "frontiere" | "separer" | "motGauche" | "motDroite" | "mot";
+  const MODES_MOTS: Mode[] = ["frontiere", "separer", "motGauche", "motDroite", "mot"];
   let glisse = { mode: "rien" as Mode, id: null as number | null, mot: -1, prise: 0, depart: 0, x0: 0, bouge: false };
 
   /** Dans la ligne des mots : frontière entre deux mots collés, bord d'un mot, ou mot entier. */
@@ -376,6 +376,14 @@
       const v = borner(t, prec.debut_ms + MIN, cur.fin_ms - MIN);
       prec.fin_ms = v;
       cur.debut_ms = v;
+      delete prec.devine;
+    } else if (glisse.mode === "separer") {
+      // Alt + frontière : les deux mots s'écartent l'un de l'autre. `prise` garde la frontière de départ : vers la
+      // gauche, seule la fin du mot d'avant recule ; vers la droite, seul le début de ce mot avance.
+      const prec = mots[i - 1];
+      const frontiere = glisse.prise;
+      prec.fin_ms = borner(Math.min(t, frontiere), prec.debut_ms + MIN, frontiere);
+      cur.debut_ms = borner(Math.max(t, frontiere), frontiere, cur.fin_ms - MIN);
       delete prec.devine;
     } else if (glisse.mode === "motGauche") cur.debut_ms = borner(t, avant, cur.fin_ms - MIN);
     else if (glisse.mode === "motDroite") cur.fin_ms = borner(t, cur.debut_ms + MIN, apres);
@@ -438,7 +446,17 @@
     if (cible.mode === "rien") return;
     if (MODES_MOTS.includes(cible.mode)) {
       const mot = motsChoisie?.r.mots?.[cible.mot ?? -1];
-      glisse = { mode: cible.mode, id: cible.id, mot: cible.mot ?? -1, prise: mot ? t - mot.debut_ms : 0, depart: t, x0: e.clientX, bouge: false };
+      // Alt sur une frontière : séparer les deux mots au lieu de déplacer la frontière
+      const separer = cible.mode === "frontiere" && e.altKey;
+      glisse = {
+        mode: separer ? "separer" : cible.mode,
+        id: cible.id,
+        mot: cible.mot ?? -1,
+        prise: separer ? (mot?.debut_ms ?? t) : mot ? t - mot.debut_ms : 0,
+        depart: t,
+        x0: e.clientX,
+        bouge: false,
+      };
       return;
     }
     const r = cible.id !== null ? repliques.find((x) => x.id === cible.id) : undefined;
