@@ -105,10 +105,12 @@ export function calerMots(texte: string, debut: number, fin: number, transcrits:
     resultat.push(temps[i].devine ? { debut_ms: d, fin_ms: f, devine: true } : { debut_ms: d, fin_ms: f });
     curseur = f;
   }
-  // un dernier mot poussé au-delà de la fin : on resserre depuis la fin
-  for (let i = n - 1; i >= 0 && resultat[i].fin_ms > fin; i--) {
-    resultat[i].fin_ms = i === n - 1 ? fin : Math.min(resultat[i].fin_ms, resultat[i + 1].debut_ms);
-    resultat[i].debut_ms = Math.min(resultat[i].debut_ms, resultat[i].fin_ms - 1);
+  // des derniers mots poussés au-delà de la fin : on resserre depuis la fin, tant qu'ils débordent
+  let limite = fin;
+  for (let i = n - 1; i >= 0 && resultat[i].fin_ms > limite; i--) {
+    resultat[i].fin_ms = limite;
+    resultat[i].debut_ms = Math.min(resultat[i].debut_ms, limite - 1);
+    limite = resultat[i].debut_ms;
   }
   return resultat;
 }

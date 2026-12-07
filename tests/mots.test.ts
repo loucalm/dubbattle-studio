@@ -23,6 +23,15 @@ describe("temps des mots", () => {
     expect(motsValides({ debut_ms: 500, fin_ms: 7200, texte: "Mmmh, frappez ma BULMAAAA !", mots })).toBe(true);
   });
 
+  it("des mots devinés serrés contre la fin ne se recouvrent pas", () => {
+    // le dernier mot calé finit pile à la fin de la réplique : le mot deviné après lui n'a plus de place
+    const whisper = [w("mon", 3380, 3560), w("ami", 3560, 3760), w("honoré", 3760, 4500), w("à", 4500, 5300)];
+    const texte = "mon ami honoré à wakanda";
+    const mots = calerMots(texte, 3380, 5260, whisper);
+    expect(motsValides({ debut_ms: 3380, fin_ms: 5260, texte, mots })).toBe(true);
+    expect(mots.at(-1)).toEqual({ debut_ms: 5259, fin_ms: 5260, devine: true });
+  });
+
   it("sans transcription, répartit les mots au prorata des lettres", () => {
     expect(calerMots("ab abcd", 0, 600, [])).toEqual([
       { debut_ms: 0, fin_ms: 200, devine: true },
