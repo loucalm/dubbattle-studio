@@ -122,16 +122,21 @@
     return "piste publiée";
   }
 
-  // ---- extrait sans musique ni effets : pas de séparation, la voice est le son original ----
-  const sansBed = $derived(p.voice?.origine === "original");
+  // ---- bed vide (silence) dans le jeu, et voice prise sur le son original : deux choix indépendants ----
+  // On peut séparer quand même (une voice sans bruits ambiants aide la détection de parole et Whisper)
+  // et ne rien jouer sous le doublage.
+  const bedVide = $derived(p.bed?.origine === "silence");
+  const voiceOriginale = $derived(p.voice?.origine === "original");
   const tacheMix = $derived(studio.derniereTache(p.id, "mix"));
-  function garderOriginal() {
-    void ouvert.modifier({ voice: { origine: "original" }, bed: { origine: "silence" } });
-  }
-  function revenirAuxSeparations() {
+  const derniereSeparation = () => {
     const s = p.separations.at(-1);
-    const choix = s ? ({ origine: "separation", separation: s.id } as const) : null;
-    void ouvert.modifier({ voice: choix, bed: choix });
+    return s ? ({ origine: "separation", separation: s.id } as const) : null;
+  };
+  function basculerBedVide() {
+    void ouvert.modifier({ bed: bedVide ? derniereSeparation() : { origine: "silence" } });
+  }
+  function basculerVoiceOriginale() {
+    void ouvert.modifier({ voice: voiceOriginale ? derniereSeparation() : { origine: "original" } });
   }
 
   // ---- retouche dans un autre logiciel ----
@@ -249,24 +254,28 @@
         {:else}
           <p class="discret petit">Le volume est mesuré sur l'audio original de la plage à la première séparation.</p>
         {/if}
-        {#if sansBed}
-          <p class="petit">
-            Pas de séparation : la voice est le son original de la vidéo, tel quel, et le bed est un silence. Pour un extrait
-            sans musique ni effets, où il n'y a rien à garder sous le doublage.
-          </p>
-          {#if tacheMix && (tacheMix.etat === "en_cours" || tacheMix.etat === "attente" || tacheMix.etat === "erreur")}
-            <BarreTache tache={tacheMix} />
-          {/if}
-          <div class="ligne">
-            <button class="petit" onclick={revenirAuxSeparations}>
-              {p.separations.length ? "Revenir aux pistes séparées" : "Annuler"}
-            </button>
-          </div>
-        {:else}
-          <div class="ligne">
-            <button class="petit" onclick={garderOriginal}>Garder le son original (pas de bed)</button>
-            <span class="discret petit">Vidéo sans musique ni effets : rien à séparer, le bed sera un silence.</span>
-          </div>
+        <label class="case">
+          <input type="checkbox" checked={bedVide} onchange={basculerBedVide} />
+          <span>
+            <strong>Bed vide dans le jeu</strong>
+            <span class="discret petit">
+              Rien sous le doublage : le bed publié est un silence. Pour une vidéo sans musique ni effets, ou dont les bruits
+              ambiants ne valent pas la peine. La voice peut rester séparée (plus propre pour la détection de parole et Whisper).
+            </span>
+          </span>
+        </label>
+        <label class="case">
+          <input type="checkbox" checked={voiceOriginale} onchange={basculerVoiceOriginale} />
+          <span>
+            <strong>Voice : son original, sans séparation</strong>
+            <span class="discret petit">
+              Le son de la vidéo tel quel comme guide, bruits ambiants compris. Sans séparation à lancer ; à éviter si les bruits
+              gênent la détection de parole.
+            </span>
+          </span>
+        </label>
+        {#if tacheMix && (tacheMix.etat === "en_cours" || tacheMix.etat === "attente" || tacheMix.etat === "erreur")}
+          <BarreTache tache={tacheMix} />
         {/if}
         {#if p.voice?.origine === "publie"}
           <p class="discret petit">Projet repris d'un extrait publié : relance une séparation ou importe une piste pour les changer.</p>
